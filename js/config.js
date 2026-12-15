@@ -11,7 +11,7 @@ window.OCS_CONFIG = {
     appId: "1:622841911055:web:137705c409885d2522507a"
   },
   adminEmails: ['elfland95@gmail.com'],
-  liffId: '',                 // 正式：LINE LIFF ID（公開），未填時 LINE 按鈕顯示待設定
+  liffId: '2013195758-uU2KHKjz', // 正式：LINE LIFF ID（公開），未填時 LINE 按鈕顯示待設定
   bridgeUrl: '',              // 正式：Apps Script Web App URL（行事曆/LINE 橋接），未填時同步顯示待設定
   bridgeSecret: ''            // 選填：與 Apps Script BRIDGE_SECRET 相同字串（僅防隨意呼叫，非真正金鑰）
 };
