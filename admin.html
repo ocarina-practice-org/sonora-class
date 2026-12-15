@@ -42,11 +42,11 @@
     <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
     <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
-<script src="js/config.js?v=9"></script><script src="js/core.js?v=9"></script><script src="js/store.js?v=9"></script>
+<script src="js/config.js?v=10"></script><script src="js/core.js?v=10"></script><script src="js/store.js?v=10"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG),draft={};
 function db(){return store.db}
-function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
+function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,t,ok){var e=$(id);e.textContent=t;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}

@@ -29,7 +29,7 @@
 </div>
 </div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="js/config.js?v=9"></script><script src="js/core.js?v=9"></script><script src="js/store.js?v=9"></script>
+<script src="js/config.js?v=10"></script><script src="js/core.js?v=10"></script><script src="js/store.js?v=10"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
 /* 預載 Firebase SDK：與 LIFF 初始化平行下載，登入時不用再等 */
@@ -42,7 +42,7 @@ function busy(btn,promise,label){
     function(e){btn.disabled=false;btn.textContent=old;throw e});
 }
 function db(){return store.db}
-function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
+function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,text,ok){var e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
@@ -131,6 +131,7 @@ function render(){
   var leaves=db().leaves.filter(function(l){return l.sid===ME.id});
   $('myLeaves').innerHTML=leaves.length?leaves.map(function(l){
     var s=byId[l.session],mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===l.session})[0],mkS=mk&&byId[mk.session];
+    if(!s)return '<div class="card">已請假（課程資料載入中，請重新整理）</div>';
     return '<div class="card"><b>'+OCS.fmtDT(s.atMs)+'</b> 已請假<br>'+
       (mkS?'補課：'+OCS.fmtDT(mkS.atMs)+' '+esc(OCS.displayRoom(mkS.room))+(OCS.isHolidaySession(mkS,db().holidays)?' ⚠️該日停課，請取消後改選其他日期':' ✓'):'尚未預約補課')+
       (mk?'<button class="btn btn-sub" data-cmk="'+l.session+'">取消補課</button>'
