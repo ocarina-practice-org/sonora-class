@@ -21,7 +21,7 @@
     <button class="btn btn-sub" data-pane="calPane">同步（行事曆＋試算表）</button>
   </div>
   <div id="rosterPane" class="card" style="display:none"><h2>名單</h2>
-    <button class="btn btn-sub" id="importSeed">一鍵匯入仙境分部 6 人名單＋試作課程</button>
+    <button class="btn btn-sub" id="importSeed">一鍵匯入仙境教室 6 人名單＋試作課程＋港和教室課程日期</button>
     <div class="msg" id="seedMsg"></div>
     <input id="rName" placeholder="姓名"><select id="rBranch"></select>
     <button class="btn" id="addStudent">加入名單</button><div class="msg" id="rMsg"></div><div id="rosterList"></div></div>
@@ -31,7 +31,7 @@
     <label class="small">請假截止（課前幾小時）</label><input id="sLeaveHrs" type="number" value="24">
     <button class="btn" id="addSession">新增課程</button><div class="msg" id="sMsg"></div><div id="sessList"></div>
     <h3>停課週六（連續假期）</h3>
-    <div class="small">勾選停課的週六：該日兩個補課時段（高雄仙境教室、屏東尬陶笛教室）不會出現在學員補課選項，點名也不列該日補課場次。已預約該日補課的學員會列在下方提醒。</div>
+    <div class="small">勾選停課的週六：該日四間教室（仙境教室、港和教室、屏東教室、里港教室）的場次不會出現在學員補課選項，點名也不列該日純補課場次。已預約該日補課的學員會列在下方提醒。</div>
     <div id="holidayList"></div><div class="msg" id="hMsg"></div>
     <h3>⚠️ 已預約停課日補課（請通知改期）</h3><div id="holidayAlerts"></div></div>
   <div id="sumPane" class="card" style="display:none"><h2>出缺席總表</h2>
@@ -42,7 +42,7 @@
     <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
     <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
-<script src="js/config.js?v=6"></script><script src="js/core.js?v=6"></script><script src="js/store.js?v=6"></script>
+<script src="js/config.js?v=8"></script><script src="js/core.js?v=8"></script><script src="js/store.js?v=8"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG),draft={};
 function db(){return store.db}
@@ -51,9 +51,13 @@ function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,t,ok){var e=$(id);e.textContent=t;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
 $('modeTag').textContent=OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置）':'';
-function fill(sel,items){items.forEach(function(b){var o=document.createElement('option');o.value=o.textContent=b;sel.appendChild(o)})}
+function fill(sel,items){items.forEach(function(b){var o=document.createElement('option');
+  o.value=typeof b==='string'?b:b.value;o.textContent=typeof b==='string'?OCS.displayBranch(b):b.label;sel.appendChild(o)})}
 fill($('rBranch'),OCS.BRANCHES);fill($('sumBranch'),OCS.FIXED_BRANCHES);
-fill($('sRoom'),OCS.BRANCHES.concat(OCS.MAKEUP_VENUES.map(function(v){return v.room})));
+fill($('sRoom'),[{value:'港和教室',label:'港和教室（正式課）'},{value:'里港教室',label:'里港教室（正式課）'},
+  {value:'仙境分部（每月上課）',label:'仙境教室（每月上課）'},
+  {value:'高雄常態班',label:'仙境教室（高雄常態班）'},{value:'屏東常態班',label:'屏東教室（屏東常態班）'},
+  {value:'仙境教室',label:'仙境教室（補課場 六09:00）'},{value:'屏東教室',label:'屏東教室（補課場 六14:30）'}]);
 $('loginBtn').onclick=function(){
   store.adminLogin($('tid').value.trim(),$('tpw').value).then(function(){
     $('loginCard').style.display='none';$('main').style.display='block';initSessions();renderAll();
@@ -71,8 +75,8 @@ document.querySelectorAll('[data-pane]').forEach(function(b){b.onclick=function(
 }});
 function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
 function initSessions(){
-  var now=Date.now(),list=db().sessions.filter(function(s){return s.atMs>now-86400000&&!(OCS.isMakeupRoom(s.room)&&OCS.isHolidaySession(s,db().holidays))}).sort(function(a,b){return a.atMs-b.atMs});
-  $('sessSel').innerHTML=list.map(function(s){return '<option value="'+s.id+'">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</option>'}).join('');
+  var now=Date.now(),list=db().sessions.filter(function(s){return s.atMs>now-86400000&&!(OCS.sessionKind(s)==='makeup'&&OCS.isHolidaySession(s,db().holidays))}).sort(function(a,b){return a.atMs-b.atMs});
+  $('sessSel').innerHTML=list.map(function(s){return '<option value="'+s.id+'">'+OCS.fmtDT(s.atMs)+' '+esc(OCS.displayRoom(s.room))+'</option>'}).join('');
   var today=list.filter(function(s){return new Date(s.atMs).toDateString()===new Date(now).toDateString()})[0];
   if(today)$('sessSel').value=today.id;
   $('sessSel').onchange=renderRoll;
@@ -80,7 +84,7 @@ function initSessions(){
 function curSession(){return sessById()[$('sessSel').value]}
 function renderRoll(){
   var s=curSession();if(!s){$('rollList').innerHTML='沒有課程，請先排課';return}
-  $('rollTitle').textContent='點名：'+OCS.fmtDT(s.atMs)+' '+s.room;
+  $('rollTitle').textContent='點名：'+OCS.fmtDT(s.atMs)+' '+OCS.displayRoom(s.room);
   var rows=OCS.rollcallList(s,db().roster,db().leaves,db().makeups,sessById());
   draft={};
   db().att.filter(function(a){return a.session===s.id}).forEach(function(a){draft[a.sid]=a.status});
@@ -118,14 +122,14 @@ $('addStudent').onclick=function(){
   var name=$('rName').value.trim();if(!name)return msg('rMsg','⚠️ 請填姓名');
   var branch=$('rBranch').value;
   store.addStudent(name,branch).then(function(){
-    $('rName').value='';msg('rMsg','✅ 已加入名單：'+name+'（'+branch+'）',true);renderAll();
+    $('rName').value='';msg('rMsg','✅ 已加入名單：'+name+'（'+OCS.displayBranch(branch)+'）',true);renderAll();
   }).catch(function(e){fail('rMsg',e)});
 };
 $('addSession').onclick=function(){
   if(!$('sDate').value)return msg('sMsg','⚠️ 請選日期時間');
   var at=new Date($('sDate').value).getTime(),room=$('sRoom').value;
   store.addSession(room,at,+$('sLeaveHrs').value||24).then(function(){
-    msg('sMsg','✅ 已新增課程：'+OCS.fmtDT(at)+' '+room,true);initSessions();renderAll();
+    msg('sMsg','✅ 已新增課程：'+OCS.fmtDT(at)+' '+OCS.displayRoom(room),true);initSessions();renderAll();
   }).catch(function(e){fail('sMsg',e)});
 };
 $('copySum').onclick=function(){
@@ -159,7 +163,7 @@ function renderCal(){
 function renderAll(){
   renderRoll();renderCal();
   $('rosterList').innerHTML=db().roster.map(function(r){
-    return '<div class="row"><span class="name">'+esc(r.name)+'（'+esc(r.branch)+'）'+(r.active===false?' 已停用':'')+'</span>'+
+    return '<div class="row"><span class="name">'+esc(r.name)+'（'+esc(OCS.displayBranch(r.branch))+'）'+(r.active===false?' 已停用':'')+'</span>'+
     '<button data-reset="'+r.id+'">重設密碼</button><button data-toggle="'+r.id+'">'+(r.active===false?'啟用':'停用')+'</button></div>';
   }).join('');
   document.querySelectorAll('[data-reset]').forEach(function(b){b.onclick=function(){
@@ -169,7 +173,7 @@ function renderAll(){
     store.toggleStudent(b.dataset.toggle).then(renderAll).catch(function(e){fail('rMsg',e)})}});
   $('sessList').innerHTML=db().sessions.slice().sort(function(a,b){return a.atMs-b.atMs}).map(function(s){
     var hol=OCS.isMakeupRoom(s.room)&&OCS.isHolidaySession(s,db().holidays);
-    return '<div class="row"><span class="name">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+(hol?' <span class="tag">停課</span>':'')+'</span></div>'}).join('');
+    return '<div class="row"><span class="name">'+OCS.fmtDT(s.atMs)+' '+esc(OCS.displayRoom(s.room))+(hol?' <span class="tag">停課</span>':'')+'</span></div>'}).join('');
   renderHolidays();
   $('sumText').value=OCS.summaryTSV($('sumBranch').value,db().sessions,db().roster,db().leaves,db().makeups,db().att,sessById());
 }

@@ -17,6 +17,18 @@ service cloud.firestore {
     function sess(id) {
       return get(/databases/$(database)/documents/sessions/$(id)).data;
     }
+    // 教室對照：分部內部值/舊場地名 → 新教室名（顯示統一，資料不搬）
+    function canon(room) {
+      return room in ['高雄本部-仙境教室', '仙境分部（每月上課）', '高雄常態班'] ? '仙境教室'
+        : room in ['屏東本部-尬陶笛教室', '屏東常態班'] ? '屏東教室'
+        : room == '港和分部' ? '港和教室'
+        : room == '里港分部' ? '里港教室'
+        : room;
+    }
+    // 場次種類：舊資料沒 kind 時，舊補課場地名推定 makeup
+    function kindOf(s) {
+      return s.get('kind', s.room in ['高雄本部-仙境教室', '屏東本部-尬陶笛教室'] ? 'makeup' : 'class');
+    }
     // 名單 roster/{studentKey}：老師管理；學員讀自己、首次登入認領 uid
     match /roster/{id} {
       allow read: if isAdmin() || (isStudent() && myKey() == id);
@@ -49,8 +61,9 @@ service cloud.firestore {
         && request.resource.data.sid == myKey()
         && id == myKey() + '_' + request.resource.data.session
         && get(/databases/$(database)/documents/roster/$(myKey())).data.active == true
-        && sess(request.resource.data.session).room
-             == get(/databases/$(database)/documents/roster/$(myKey())).data.branch
+        && kindOf(sess(request.resource.data.session)) != 'makeup'
+        && canon(sess(request.resource.data.session).room)
+             == canon(get(/databases/$(database)/documents/roster/$(myKey())).data.branch)
         && request.time.toMillis()
              <= sess(request.resource.data.session).atMs
                 - sess(request.resource.data.session).leaveHrs * 3600000;
@@ -70,8 +83,12 @@ service cloud.firestore {
         && request.resource.data.sid == myKey()
         && id == myKey() + '_' + request.resource.data.for
         && exists(/databases/$(database)/documents/leaves/$(myKey() + '_' + request.resource.data.for))
-        && sess(request.resource.data.session).room
-             in ['高雄本部-仙境教室', '屏東本部-尬陶笛教室']
+        && canon(sess(request.resource.data.session).room)
+             in ['仙境教室', '港和教室', '屏東教室', '里港教室']
+        && !(kindOf(sess(request.resource.data.session)) != 'makeup'
+             && kindOf(sess(request.resource.data.for)) != 'makeup'
+             && canon(sess(request.resource.data.session).room)
+                  == canon(sess(request.resource.data.for).room))
         && sess(request.resource.data.session).get('holiday', false) != true
         && sess(request.resource.data.session).atMs > sess(request.resource.data.for).atMs
         && sess(request.resource.data.session).atMs
