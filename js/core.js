@@ -2,19 +2,67 @@
    正式版將 DemoStore 換成 Firebase 資料層，邏輯函式不變。 */
 (function (global) {
 'use strict';
+/* 分部內部值不改（學員 key/名單/既有課程都以此為準），顯示統一用教室名稱：
+   港和分部→港和教室、里港分部→里港教室、仙境分部（每月上課）→仙境教室（每月上課）、
+   高雄常態班→仙境教室、屏東常態班→屏東教室。舊補課場地名（高雄本部-仙境教室、
+   屏東本部-尬陶笛教室）仍認得，顯示與比對都對照到新教室名，既有資料不用搬。 */
 var BRANCHES = ['港和分部', '里港分部', '仙境分部（每月上課）', '高雄常態班', '屏東常態班'];
 var FIXED_BRANCHES = BRANCHES.slice(0, 3);
+var CLASSROOMS = ['仙境教室', '港和教室', '屏東教室', '里港教室'];
+var ROOM_ALIAS = { '高雄本部-仙境教室': '仙境教室', '屏東本部-尬陶笛教室': '屏東教室',
+  '港和分部': '港和教室', '里港分部': '里港教室',
+  '仙境分部（每月上課）': '仙境教室', '高雄常態班': '仙境教室', '屏東常態班': '屏東教室' };
+var BRANCH_LABEL = { '港和分部': '港和教室', '里港分部': '里港教室',
+  '仙境分部（每月上課）': '仙境教室（每月上課）', '高雄常態班': '仙境教室（高雄常態班）',
+  '屏東常態班': '屏東教室（屏東常態班）' };
+/* 補課地區：先選地區，再列該地區教室的場次日期 */
+var REGIONS = [
+  { name: '高雄地區', rooms: ['仙境教室', '港和教室'] },
+  { name: '屏東地區', rooms: ['屏東教室', '里港教室'] }
+];
+/* 補課場地（每週六固定場次種子用仙境/屏東；港和依老師給的日期、里港待排課） */
 var MAKEUP_VENUES = [
-  { room: '高雄本部-仙境教室', start: '09:00', end: '11:00' },
-  { room: '屏東本部-尬陶笛教室', start: '14:30', end: '16:30' }
+  { room: '仙境教室', start: '09:00', end: '11:00' },
+  { room: '屏東教室', start: '14:30', end: '16:30' }
 ];
 var DAY = 86400000, HOUR = 3600000;
 
-function isMakeupRoom(room) { return MAKEUP_VENUES.some(function (v) { return v.room === room; }); }
+function canonicalRoom(room) { return ROOM_ALIAS[room] || room; }
+function displayRoom(room) { return canonicalRoom(room); }
+function displayBranch(branch) { return BRANCH_LABEL[branch] || branch; }
+function regionOfRoom(room) {
+  var c = canonicalRoom(room);
+  for (var i = 0; i < REGIONS.length; i++)
+    if (REGIONS[i].rooms.indexOf(c) >= 0) return REGIONS[i].name;
+  return '';
+}
+/* 補課可選場地：四間教室（舊名/分部名對照後判斷，既有場次照常可選） */
+function isMakeupRoom(room) { return CLASSROOMS.indexOf(canonicalRoom(room)) >= 0; }
+/* 場次種類：kind='makeup' 純補課場；'class' 正式上課（也可開放補課加入）。
+   舊資料沒 kind：舊補課場地名推定 makeup，其餘 class。 */
+function sessionKind(session) {
+  if (!session) return 'class';
+  if (session.kind) return session.kind;
+  return (session.room === '高雄本部-仙境教室' || session.room === '屏東本部-尬陶笛教室')
+    ? 'makeup' : 'class';
+}
+/* 是否為該學員自己分部的正式課（可請假）：同教室且非純補課場 */
+function isOwnClass(student, session) {
+  return !!student && !!session && sessionKind(session) !== 'makeup' &&
+    canonicalRoom(session.room) === canonicalRoom(student.branch);
+}
+/* 補課選項依地區分組（兩層選擇第一層用）：只回有場次的地區，場次已排序 */
+function makeupByRegion(sessions, fromSession, now, holidays) {
+  var opts = makeupOptions(sessions, fromSession, now, holidays);
+  return REGIONS.map(function (r) {
+    return { region: r.name, rooms: r.rooms,
+      sessions: opts.filter(function (s) { return regionOfRoom(s.room) === r.name; }) };
+  }).filter(function (g) { return g.sessions.length; });
+}
 function leaveDeadline(session) { return session.atMs - (session.leaveHrs == null ? 24 : session.leaveHrs) * HOUR; }
 function canLeave(student, session, now) {
   if (!student || !session) return { ok: false, reason: '找不到課程' };
-  if (session.room !== student.branch) return { ok: false, reason: '只能請自己分部的課' };
+  if (!isOwnClass(student, session)) return { ok: false, reason: '只能請自己分部的課' };
   if (now > leaveDeadline(session)) return { ok: false, reason: '已截止請假（課前 ' + (session.leaveHrs == null ? 24 : session.leaveHrs) + ' 小時）' };
   return { ok: true };
 }
@@ -40,13 +88,17 @@ function holidayAlerts(holidays, sessions, makeups, roster) {
   return makeups.filter(function (m) { return isHolidaySession(byId[m.session], holidays); })
     .map(function (m) { var s = byId[m.session];
       var r = (roster || []).filter(function (x) { return x.id === m.sid; })[0];
-      return { sid: m.sid, name: r ? r.name : m.sid, branch: r ? r.branch : '',
-        date: dateKey(s.atMs), atMs: s.atMs, room: s.room, session: s.id, for: m.for }; })
+      return { sid: m.sid, name: r ? r.name : m.sid, branch: r ? displayBranch(r.branch) : '',
+        date: dateKey(s.atMs), atMs: s.atMs, room: displayRoom(s.room), session: s.id, for: m.for }; })
     .sort(function (a, b) { return a.atMs - b.atMs; });
 }
 function canBookMakeup(leave, fromSession, makeupSession, now, holidays) {
   if (!leave) return { ok: false, reason: '要先請假才能預約補課' };
-  if (!makeupSession || !isMakeupRoom(makeupSession.room)) return { ok: false, reason: '補課只限高雄仙境教室、屏東尬陶笛教室' };
+  if (!makeupSession || !isMakeupRoom(makeupSession.room)) return { ok: false, reason: '補課只限仙境教室、港和教室、屏東教室、里港教室' };
+  /* 自己分部的正式課不能當補課（同教室的純補課場可以，如仙境分部→仙境教室補課場） */
+  if (sessionKind(makeupSession) !== 'makeup' && sessionKind(fromSession) !== 'makeup' &&
+      canonicalRoom(makeupSession.room) === canonicalRoom(fromSession.room))
+    return { ok: false, reason: '這是自己分部的課，請選其他教室補課' };
   if (isHolidaySession(makeupSession, holidays)) return { ok: false, reason: '該週六停課（連續假期），請選其他補課日期' };
   if (makeupSession.atMs <= fromSession.atMs) return { ok: false, reason: '補課要在原課之後（同日較晚場次可）' };
   if (makeupSession.atMs > fromSession.atMs + 31 * DAY) return { ok: false, reason: '補課要在原課後 31 天內' };
@@ -66,27 +118,36 @@ function canCancelMakeup(fromSession, now) {
   if (now > leaveDeadline(fromSession)) return { ok: false, reason: '已截止取消（同請假截止）' };
   return { ok: true };
 }
-/* 點名名單：固定分部=該分部名單；常態班/補課場=只列預約補課者。請假自動標記。 */
+/* 點名名單：固定分部正式課=該分部名單＋來補課者；常態班/純補課場=只列預約補課者。
+   港和教室等以教室名排的正式課，對照回固定分部名單。請假自動標記。 */
+function fixedBranchOf(session) {
+  if (sessionKind(session) === 'makeup') return null;
+  for (var i = 0; i < FIXED_BRANCHES.length; i++)
+    if (canonicalRoom(FIXED_BRANCHES[i]) === canonicalRoom(session.room)) return FIXED_BRANCHES[i];
+  return null;
+}
 function rollcallList(session, roster, leaves, makeups, sessionsById) {
-  var rows = [];
-  if (FIXED_BRANCHES.indexOf(session.room) >= 0) {
-    roster.filter(function (r) { return r.branch === session.room && r.active !== false; }).forEach(function (r) {
+  var rows = [], seen = {}, branch = fixedBranchOf(session);
+  if (branch) {
+    roster.filter(function (r) { return r.branch === branch && r.active !== false; }).forEach(function (r) {
       var leave = leaves.filter(function (l) { return l.sid === r.id && l.session === session.id; })[0];
       var mk = leave && makeups.filter(function (m) { return m.sid === r.id && m.for === session.id; })[0];
       var mkS = mk && sessionsById[mk.session];
+      seen[r.id] = true;
       rows.push({ sid: r.id, name: r.name, branch: r.branch, status: leave ? 'leave' : null,
-        note: leave ? ('請假' + (mkS ? '→' + fmtDate(mkS.atMs) + ' ' + mkS.room : '（未預約補課）')) : '' });
-    });
-  } else {
-    makeups.filter(function (m) { return m.session === session.id; }).forEach(function (m) {
-      var r = roster.filter(function (x) { return x.id === m.sid; })[0];
-      if (r) rows.push({ sid: r.id, name: r.name, branch: r.branch, status: null, note: '補課（原課 ' + fmtDate((sessionsById[m.for] || {}).atMs) + '）' });
+        note: leave ? ('請假' + (mkS ? '→' + fmtDate(mkS.atMs) + ' ' + displayRoom(mkS.room) : '（未預約補課）')) : '' });
     });
   }
+  makeups.filter(function (m) { return m.session === session.id && !seen[m.sid]; }).forEach(function (m) {
+    var r = roster.filter(function (x) { return x.id === m.sid; })[0];
+    if (r) rows.push({ sid: r.id, name: r.name, branch: r.branch, status: null, note: '補課（原課 ' + fmtDate((sessionsById[m.for] || {}).atMs) + '）' });
+  });
   return rows;
 }
 function summaryTSV(branch, sessions, roster, leaves, makeups, att, sessionsById) {
-  var cols = sessions.filter(function (s) { return s.room === branch; }).sort(function (a, b) { return a.atMs - b.atMs; });
+  var cols = sessions.filter(function (s) {
+    return sessionKind(s) !== 'makeup' && canonicalRoom(s.room) === canonicalRoom(branch);
+  }).sort(function (a, b) { return a.atMs - b.atMs; });
   var lines = [['姓名'].concat(cols.map(function (s) { return fmtDate(s.atMs); })).join('\t')];
   roster.filter(function (r) { return r.branch === branch; }).forEach(function (r) {
     var cells = cols.map(function (s) {
@@ -109,10 +170,10 @@ function fmtDT(ms) { var d = new Date(ms); return fmtDate(ms) + '（' + '日一�
   ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 function calJob(type, student, session, extra) {
   var title = (type === 'leave' ? '請假：' : type === 'makeup' ? '補課：' : '取消：') +
-    student.name + '（' + student.branch + '）' + (extra || '');
+    student.name + '（' + displayBranch(student.branch) + '）' + (extra || '');
   return { id: 'cal_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'cal',
     type: type, title: title, startMs: session.atMs, endMs: session.endMs || session.atMs + 2 * HOUR,
-    location: session.room, status: 'pending', tries: 0, createdAt: Date.now() };
+    location: displayRoom(session.room), status: 'pending', tries: 0, createdAt: Date.now() };
 }
 /* 試算表同步 job：與 cal job 共用 calQueue 佇列，kind='sheet' 時橋接走 action 'sheet'。
    欄位對應試算表：日期、學員、分部、類型、場地、時間、備註（+ job id 防重複）。 */
@@ -121,9 +182,9 @@ var SHEET_TYPES = { leave: '請假', makeup: '補課', 'cancel-leave': '取消�
 function sheetJob(type, student, session, note) {
   var label = SHEET_TYPES[type] || type;
   return { id: 'sheet_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'sheet',
-    type: type, label: label, title: label + '：' + student.name + '（' + student.branch + '）',
-    date: dateKey(session.atMs), name: student.name, branch: student.branch,
-    room: session.room, location: session.room,
+    type: type, label: label, title: label + '：' + student.name + '（' + displayBranch(student.branch) + '）',
+    date: dateKey(session.atMs), name: student.name, branch: displayBranch(student.branch),
+    room: displayRoom(session.room), location: displayRoom(session.room),
     time: fmtDT(session.atMs).slice(-5) + '–' + fmtDT(session.endMs || session.atMs + 2 * HOUR).slice(-5),
     note: note || '', startMs: session.atMs, endMs: session.endMs || session.atMs + 2 * HOUR,
     status: 'pending', tries: 0, createdAt: Date.now() };
@@ -143,6 +204,17 @@ function nextSaturday(from, addWeeks, hh, mm) {
   var diff = (6 - d.getDay() + 7) % 7; if (diff === 0 && d.getTime() <= from) diff = 7;
   d.setDate(d.getDate() + diff + addWeeks * 7); return d.getTime();
 }
+/* 港和教室上課日期（老師 2026-12-15 提供，週六 09:30–11:30；2026/11/21 已過不匯入） */
+var GANGHE_DATES = ['2026-12-19', '2027-01-16', '2027-02-20', '2027-03-20', '2027-04-17',
+  '2027-05-15', '2027-06-19', '2027-08-21', '2027-09-18'];
+function gangheSessions() {
+  return GANGHE_DATES.map(function (d) {
+    var p = d.split('-');
+    var at = new Date(+p[0], +p[1] - 1, +p[2], 9, 30, 0, 0).getTime();
+    return { id: 'sess_gh_' + d.replace(/-/g, ''), room: '港和教室', kind: 'class',
+      atMs: at, endMs: at + 2 * HOUR, leaveHrs: 24 };
+  });
+}
 function seed(now) {
   /* 試作名單：仙境分部真名單（老師 2026-12-15 提供，見 ../學員名單.md） */
   var roster = ['顏慧貞', '林香姣', '王素玲', '林美玲', '魏美珠', '尤慧英'].map(function (name) {
@@ -151,12 +223,14 @@ function seed(now) {
   var sessions = [];
   /* 試作課程：下一週六 09:00 仙境分部一堂（正式排課待老師提供） */
   var classAt = nextSaturday(now, 1, 9, 0);
-  sessions.push({ id: 'sess_xj_' + classAt, room: '仙境分部（每月上課）', atMs: classAt, endMs: classAt + 2 * HOUR, leaveHrs: 24 });
+  sessions.push({ id: 'sess_xj_' + classAt, room: '仙境分部（每月上課）', kind: 'class', atMs: classAt, endMs: classAt + 2 * HOUR, leaveHrs: 24 });
+  /* 港和教室正式課程（固定 id，匯入防重複；同時開放其他分部補課加入） */
+  sessions = sessions.concat(gangheSessions());
   for (var w = 0; w < 6; w++) MAKEUP_VENUES.forEach(function (v, i) {
     var p = v.start.split(':'), e = v.end.split(':');
     var at = nextSaturday(now, w, +p[0], +p[1]);
     var end = new Date(at); end.setHours(+e[0], +e[1], 0, 0);
-    sessions.push({ id: 'mk_' + i + '_' + at, room: v.room, atMs: at, endMs: end.getTime(), leaveHrs: 24 });
+    sessions.push({ id: 'mk_' + i + '_' + at, room: v.room, kind: 'makeup', atMs: at, endMs: end.getTime(), leaveHrs: 24 });
   });
   return { roster: roster, accounts: {}, sessions: sessions, leaves: [], makeups: [], att: [],
     calQueue: [], lineBindings: {}, holidays: [], seq: 100 };
@@ -179,6 +253,10 @@ function studentKey(name, branch) {
 function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return 'h' + h; }
 
 var api = { BRANCHES: BRANCHES, FIXED_BRANCHES: FIXED_BRANCHES, MAKEUP_VENUES: MAKEUP_VENUES,
+  CLASSROOMS: CLASSROOMS, REGIONS: REGIONS, GANGHE_DATES: GANGHE_DATES, gangheSessions: gangheSessions,
+  canonicalRoom: canonicalRoom, displayRoom: displayRoom, displayBranch: displayBranch,
+  regionOfRoom: regionOfRoom, sessionKind: sessionKind, isOwnClass: isOwnClass,
+  makeupByRegion: makeupByRegion,
   isMakeupRoom: isMakeupRoom, dateKey: dateKey, isHolidaySession: isHolidaySession,
   futureSaturdays: futureSaturdays, holidayAlerts: holidayAlerts, canLeave: canLeave, canBookMakeup: canBookMakeup, makeupOptions: makeupOptions,
   canCancelLeave: canCancelLeave, canCancelMakeup: canCancelMakeup, rollcallList: rollcallList,

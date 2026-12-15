@@ -8,6 +8,9 @@ var OCS = global.OCS || (typeof require !== 'undefined' ? require('./core.js') :
 
 function err(msg) { var e = new Error(msg); e.userMsg = msg; return e; }
 function asJobs(job) { return !job ? [] : (Array.isArray(job) ? job : [job]); }
+function kindOfRoom(room) {
+  return (room === '仙境教室' || room === '屏東教室') ? 'makeup' : 'class';
+}
 function emptyDb() {
   return { roster: [], accounts: {}, sessions: [], leaves: [], makeups: [], att: [],
     calQueue: [], lineBindings: {}, holidays: [], seq: 100 };
@@ -92,6 +95,7 @@ DemoStore.prototype.resetPassword = function (id) {
 };
 DemoStore.prototype.addSession = function (room, atMs, leaveHrs) {
   var s = { id: 'sess_' + atMs + '_' + OCS.studentKey(room, '').slice(1, 7), room: room,
+    kind: kindOfRoom(room),
     atMs: atMs, endMs: atMs + 2 * 3600000, leaveHrs: leaveHrs,
     holiday: OCS.isMakeupRoom(room) && OCS.isHolidaySession({ atMs: atMs }, this.db.holidays) };
   if (this.db.sessions.some(function (x) { return x.id === s.id; }))
@@ -103,7 +107,10 @@ DemoStore.prototype.importSeed = function () {
   seed.roster.forEach(function (r) {
     if (!db.roster.some(function (x) { return x.id === r.id; })) { db.roster.push(r); added.roster++; } });
   seed.sessions.forEach(function (s) {
-    if (!db.sessions.some(function (x) { return x.id === s.id; })) { db.sessions.push(s); added.sessions++; } });
+    /* 防重複：同 id，或同教室（新舊名對照）同時段已存在都不再建 */
+    if (!db.sessions.some(function (x) { return x.id === s.id ||
+        (x.atMs === s.atMs && OCS.canonicalRoom(x.room) === OCS.canonicalRoom(s.room)); }))
+      { db.sessions.push(s); added.sessions++; } });
   this.persist(); return Promise.resolve(added);
 };
 DemoStore.prototype.setHoliday = function (date, on) {
@@ -367,12 +374,13 @@ FirebaseStore.prototype.resetPassword = function (id) {
 FirebaseStore.prototype.addSession = function (room, atMs, leaveHrs) {
   var self = this;
   var s = { id: 'sess_' + atMs + '_' + OCS.studentKey(room, '').slice(1, 7), room: room,
+    kind: kindOfRoom(room),
     atMs: atMs, endMs: atMs + 2 * 3600000, leaveHrs: leaveHrs,
     holiday: OCS.isMakeupRoom(room) && OCS.isHolidaySession({ atMs: atMs }, this.db.holidays) };
   if (this.db.sessions.some(function (x) { return x.id === s.id; }))
     return Promise.reject(err('這個時間已經有這堂課了'));
   return this._col('sessions').doc(s.id).set(
-    { room: s.room, atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs, holiday: s.holiday })
+    { room: s.room, kind: s.kind, atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs, holiday: s.holiday })
     .then(function () { self.db.sessions.push(s); return s; });
 };
 FirebaseStore.prototype.importSeed = function () {
@@ -387,11 +395,12 @@ FirebaseStore.prototype.importSeed = function () {
     }
   });
   seed.sessions.forEach(function (s) {
-    if (!self.db.sessions.some(function (x) { return x.id === s.id; })) {
+    if (!self.db.sessions.some(function (x) { return x.id === s.id ||
+        (x.atMs === s.atMs && OCS.canonicalRoom(x.room) === OCS.canonicalRoom(s.room)); })) {
       added.sessions++;
       s.holiday = OCS.isMakeupRoom(s.room) && OCS.isHolidaySession(s, self.db.holidays);
       jobs.push(self._col('sessions').doc(s.id).set(
-        { room: s.room, atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs, holiday: s.holiday })
+        { room: s.room, kind: s.kind || 'class', atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs, holiday: s.holiday })
         .then(function () { self.db.sessions.push(s); }));
     }
   });
