@@ -1,0 +1,376 @@
+/* 資料層：demo（localStorage）與正式（Firebase Auth + Firestore）共用同一介面。
+   畫面只呼叫 OCSStore，db 為載入後的記憶體快照，寫入同時更新快照與後端。
+   正式模式集合：roster/sessions/leaves/makeups/att/calQueue/lineBindings/gens
+   學員帳號：<studentKey>[-世代]@op-students.example.com（重設密碼=世代+1 重新認領） */
+(function (global) {
+'use strict';
+var OCS = global.OCS || (typeof require !== 'undefined' ? require('./core.js') : null);
+
+function err(msg) { var e = new Error(msg); e.userMsg = msg; return e; }
+function emptyDb() {
+  return { roster: [], accounts: {}, sessions: [], leaves: [], makeups: [], att: [],
+    calQueue: [], lineBindings: {}, seq: 100 };
+}
+
+/* ---------- Demo ---------- */
+function DemoStore(config) {
+  this.mode = 'demo'; this.config = config || {};
+  this.db = OCS.load();
+}
+DemoStore.prototype.persist = function () { OCS.save(this.db); };
+DemoStore.prototype.studentLogin = function (name, branch, pw) {
+  var st = this.db.roster.filter(function (r) {
+    return r.name === name && r.branch === branch && r.active !== false; })[0];
+  if (!st) return Promise.reject(err('名單裡沒有這位學員，請老師先在後台加入名單'));
+  if (this.db.accounts[st.id] && this.db.accounts[st.id] !== OCS.hash(pw))
+    return Promise.reject(err('密碼不對，忘記請老師重設'));
+  this.db.accounts[st.id] = OCS.hash(pw); this.persist();
+  return Promise.resolve(st);
+};
+DemoStore.prototype.adminLogin = function (id, pw) {
+  if (id === 'teacher' && pw === 'demo1234') return Promise.resolve({ email: 'teacher' });
+  return Promise.reject(err('帳號或密碼不對'));
+};
+DemoStore.prototype.logout = function () { return Promise.resolve(); };
+DemoStore.prototype.bindLine = function (lineUserId, name, branch, pw) {
+  var self = this;
+  return this.studentLogin(name, branch, pw).then(function (st) {
+    self.db.lineBindings[lineUserId] = st.id; self.persist(); return st;
+  });
+};
+DemoStore.prototype.lineStudent = function (lineUserId) {
+  var sid = this.db.lineBindings[lineUserId];
+  return Promise.resolve(this.db.roster.filter(function (r) { return r.id === sid; })[0] || null);
+};
+DemoStore.prototype.saveLeave = function (leave, job) {
+  this.db.leaves.push(leave); if (job) this.db.calQueue.push(job); this.persist();
+  return Promise.resolve();
+};
+DemoStore.prototype.saveMakeup = function (mk, job) {
+  this.db.makeups.push(mk); if (job) this.db.calQueue.push(job); this.persist();
+  return Promise.resolve();
+};
+DemoStore.prototype.deleteMakeup = function (sid, forId, job) {
+  this.db.makeups = this.db.makeups.filter(function (m) { return !(m.sid === sid && m.for === forId); });
+  if (job) this.db.calQueue.push(job); this.persist(); return Promise.resolve();
+};
+DemoStore.prototype.deleteLeave = function (sid, sessionId, job) {
+  this.db.leaves = this.db.leaves.filter(function (l) { return !(l.sid === sid && l.session === sessionId); });
+  if (job) this.db.calQueue.push(job); this.persist(); return Promise.resolve();
+};
+DemoStore.prototype.saveAtt = function (sessionId, draft) {
+  var db = this.db;
+  db.att = db.att.filter(function (a) { return a.session !== sessionId; });
+  Object.keys(draft).forEach(function (sid) {
+    db.att.push({ sid: sid, session: sessionId, status: draft[sid] }); });
+  this.persist(); return Promise.resolve();
+};
+DemoStore.prototype.addStudent = function (name, branch) {
+  var id = OCS.studentKey(name, branch);
+  if (this.db.roster.some(function (r) { return r.id === id; }))
+    return Promise.reject(err('名單裡已有這位學員'));
+  var st = { id: id, name: name, branch: branch, active: true, uid: '' };
+  this.db.roster.push(st); this.persist(); return Promise.resolve(st);
+};
+DemoStore.prototype.toggleStudent = function (id) {
+  var r = this.db.roster.filter(function (x) { return x.id === id; })[0];
+  if (r) { r.active = r.active === false; this.persist(); }
+  return Promise.resolve(r);
+};
+DemoStore.prototype.resetPassword = function (id) {
+  delete this.db.accounts[id]; this.persist(); return Promise.resolve();
+};
+DemoStore.prototype.addSession = function (room, atMs, leaveHrs) {
+  var s = { id: 'sess_' + atMs + '_' + OCS.studentKey(room, '').slice(1, 7), room: room,
+    atMs: atMs, endMs: atMs + 2 * 3600000, leaveHrs: leaveHrs };
+  if (this.db.sessions.some(function (x) { return x.id === s.id; }))
+    return Promise.reject(err('這個時間已經有這堂課了'));
+  this.db.sessions.push(s); this.persist(); return Promise.resolve(s);
+};
+DemoStore.prototype.importSeed = function () {
+  var seed = OCS.seed(Date.now()), added = { roster: 0, sessions: 0 }, db = this.db;
+  seed.roster.forEach(function (r) {
+    if (!db.roster.some(function (x) { return x.id === r.id; })) { db.roster.push(r); added.roster++; } });
+  seed.sessions.forEach(function (s) {
+    if (!db.sessions.some(function (x) { return x.id === s.id; })) { db.sessions.push(s); added.sessions++; } });
+  this.persist(); return Promise.resolve(added);
+};
+DemoStore.prototype.syncCal = function () {
+  if (!this.config.bridgeUrl && this.mode !== 'demo')
+    return Promise.resolve({ pendingSetup: true, done: 0 });
+  var n = 0;
+  this.db.calQueue.forEach(function (j) { if (j.status === 'pending') { j.status = 'done'; j.tries++; n++; } });
+  this.persist(); return Promise.resolve({ done: n, simulated: this.mode === 'demo' });
+};
+DemoStore.prototype.retryCal = function (id) {
+  var j = this.db.calQueue.filter(function (x) { return x.id === id; })[0];
+  if (j) { j.status = 'done'; j.tries++; this.persist(); }
+  return Promise.resolve(j);
+};
+
+/* ---------- Firebase ---------- */
+var SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+function loadScript(src) {
+  return new Promise(function (res, rej) {
+    var s = document.createElement('script'); s.src = src;
+    s.onload = res; s.onerror = function () { rej(err('Firebase 程式載入失敗，請檢查網路')); };
+    document.head.appendChild(s);
+  });
+}
+function FirebaseStore(config, firebaseImpl) {
+  this.mode = 'firebase'; this.config = config;
+  this.db = emptyDb(); this.fb = firebaseImpl || null; this.me = null; this.isAdmin = false;
+}
+FirebaseStore.prototype.init = function () {
+  var self = this;
+  if (this.fb) { this._wire(); return Promise.resolve(); }
+  return loadScript(SDK + 'firebase-app-compat.js')
+    .then(function () { return loadScript(SDK + 'firebase-auth-compat.js'); })
+    .then(function () { return loadScript(SDK + 'firebase-firestore-compat.js'); })
+    .then(function () { self.fb = global.firebase; self._wire(); });
+};
+FirebaseStore.prototype._wire = function () {
+  if (!this.fb.apps || !this.fb.apps.length) this.fb.initializeApp(this.config.firebaseConfig);
+  this.auth = this.fb.auth(); this.fs = this.fb.firestore();
+};
+FirebaseStore.prototype._col = function (name) { return this.fs.collection(name); };
+FirebaseStore.prototype._getAll = function (name) {
+  return this._col(name).get().then(function (snap) {
+    var out = []; snap.forEach(function (d) { var v = d.data(); v.id = v.id || d.id; out.push(v); });
+    return out;
+  });
+};
+FirebaseStore.prototype._loadStudentData = function (st) {
+  var self = this;
+  return Promise.all([
+    this._getAll('sessions'),
+    this._col('leaves').where('sid', '==', st.id).get(),
+    this._col('makeups').where('sid', '==', st.id).get()
+  ]).then(function (r) {
+    self.db.sessions = r[0];
+    self.db.leaves = []; r[1].forEach(function (d) { self.db.leaves.push(d.data()); });
+    self.db.makeups = []; r[2].forEach(function (d) { self.db.makeups.push(d.data()); });
+    self.db.roster = [st];
+  });
+};
+FirebaseStore.prototype._loadAdminData = function () {
+  var self = this, names = ['roster', 'sessions', 'leaves', 'makeups', 'att', 'calQueue'];
+  return Promise.all(names.map(function (n) { return self._getAll(n); })).then(function (r) {
+    names.forEach(function (n, i) { self.db[n] = r[i]; });
+    return self._getAll('lineBindings').then(function (lb) {
+      self.db.lineBindings = {};
+      lb.forEach(function (b) { self.db.lineBindings[b.id] = b.sid; });
+    });
+  });
+};
+FirebaseStore.prototype.studentLogin = function (name, branch, pw) {
+  var self = this, key = OCS.studentKey(name, branch);
+  if (!pw || pw.length < 6) return Promise.reject(err('密碼至少 6 個字（正式版規定）'));
+  return this.init().then(function () {
+    return self._col('gens').doc(key).get();
+  }).then(function (g) {
+    var gen = g.exists ? (g.data().gen || 0) : 0;
+    var email = key + (gen ? '-' + gen : '') + '@op-students.example.com';
+    return self.auth.signInWithEmailAndPassword(email, pw)
+      .catch(function (e) {
+        if (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential' ||
+            e.code === 'auth/invalid-login-credentials') {
+          /* 可能是第一次使用：嘗試建帳號；若帳號已存在則是密碼錯誤 */
+          return self.auth.createUserWithEmailAndPassword(email, pw)
+            .catch(function (e2) {
+              if (e2.code === 'auth/email-already-in-use') throw err('密碼不對，忘記請老師重設');
+              throw e2;
+            });
+        }
+        throw e;
+      });
+  }).then(function (cred) {
+    return self._col('roster').doc(key).get().then(function (doc) {
+      if (!doc.exists || doc.data().name !== name || doc.data().branch !== branch ||
+          doc.data().active === false) {
+        return self.auth.signOut().then(function () {
+          throw err('名單裡沒有這位學員，請老師先在後台加入名單'); });
+      }
+      var st = doc.data(); st.id = key; self.me = st;
+      var claim = (!st.uid || st.uid !== cred.user.uid)
+        ? self._col('roster').doc(key).update({ uid: cred.user.uid }) : Promise.resolve();
+      return claim.then(function () { return self._loadStudentData(st); }).then(function () { return st; });
+    });
+  });
+};
+FirebaseStore.prototype.adminLogin = function (email, pw) {
+  var self = this;
+  if ((this.config.adminEmails || []).indexOf(email) < 0)
+    return Promise.reject(err('這個信箱不是老師帳號'));
+  return this.init().then(function () {
+    return self.auth.signInWithEmailAndPassword(email, pw);
+  }).then(function () {
+    self.isAdmin = true; return self._loadAdminData();
+  }).then(function () { return { email: email }; })
+    .catch(function (e) {
+      if (e.userMsg) throw e;
+      throw err('帳號或密碼不對');
+    });
+};
+FirebaseStore.prototype.logout = function () {
+  this.me = null; this.isAdmin = false; this.db = emptyDb();
+  return this.auth ? this.auth.signOut() : Promise.resolve();
+};
+FirebaseStore.prototype.bindLine = function (lineUserId, name, branch, pw) {
+  var self = this;
+  return this.studentLogin(name, branch, pw).then(function (st) {
+    return self._col('lineBindings').doc(lineUserId)
+      .set({ sid: st.id, at: Date.now() }).then(function () {
+        self.db.lineBindings[lineUserId] = st.id; return st; });
+  });
+};
+FirebaseStore.prototype.lineStudent = function () {
+  /* 正式版靠 Firebase 登入狀態保持；已登入學員直接回傳，未登入需綁定流程 */
+  return Promise.resolve(this.me);
+};
+FirebaseStore.prototype._queueJob = function (job) {
+  if (!job) return Promise.resolve();
+  this.db.calQueue.push(job);
+  return this._col('calQueue').doc(job.id).set(job);
+};
+FirebaseStore.prototype.saveLeave = function (leave, job) {
+  var self = this;
+  return this._col('leaves').doc(leave.sid + '_' + leave.session).set(leave)
+    .then(function () { self.db.leaves.push(leave); return self._queueJob(job); });
+};
+FirebaseStore.prototype.saveMakeup = function (mk, job) {
+  var self = this;
+  return this._col('makeups').doc(mk.sid + '_' + mk.for).set(mk)
+    .then(function () { self.db.makeups.push(mk); return self._queueJob(job); });
+};
+FirebaseStore.prototype.deleteMakeup = function (sid, forId, job) {
+  var self = this;
+  return this._col('makeups').doc(sid + '_' + forId).delete().then(function () {
+    self.db.makeups = self.db.makeups.filter(function (m) { return !(m.sid === sid && m.for === forId); });
+    return self._queueJob(job);
+  });
+};
+FirebaseStore.prototype.deleteLeave = function (sid, sessionId, job) {
+  var self = this;
+  return this._col('leaves').doc(sid + '_' + sessionId).delete().then(function () {
+    self.db.leaves = self.db.leaves.filter(function (l) { return !(l.sid === sid && l.session === sessionId); });
+    return self._queueJob(job);
+  });
+};
+FirebaseStore.prototype.saveAtt = function (sessionId, draft) {
+  var self = this, batch = this.fs.batch();
+  Object.keys(draft).forEach(function (sid) {
+    batch.set(self._col('att').doc(sid + '_' + sessionId),
+      { sid: sid, session: sessionId, status: draft[sid] });
+  });
+  return batch.commit().then(function () {
+    self.db.att = self.db.att.filter(function (a) { return a.session !== sessionId; });
+    Object.keys(draft).forEach(function (sid) {
+      self.db.att.push({ sid: sid, session: sessionId, status: draft[sid] }); });
+  });
+};
+FirebaseStore.prototype.addStudent = function (name, branch) {
+  var self = this, id = OCS.studentKey(name, branch);
+  if (this.db.roster.some(function (r) { return r.id === id; }))
+    return Promise.reject(err('名單裡已有這位學員'));
+  var st = { id: id, name: name, branch: branch, active: true, uid: '' };
+  return this._col('roster').doc(id).set(
+    { name: name, branch: branch, active: true, uid: '' })
+    .then(function () { self.db.roster.push(st); return st; });
+};
+FirebaseStore.prototype.toggleStudent = function (id) {
+  var r = this.db.roster.filter(function (x) { return x.id === id; })[0];
+  if (!r) return Promise.resolve(null);
+  var next = r.active === false;
+  return this._col('roster').doc(id).update({ active: next })
+    .then(function () { r.active = next; return r; });
+};
+FirebaseStore.prototype.resetPassword = function (id) {
+  var self = this;
+  return this._col('gens').doc(id).get().then(function (g) {
+    var gen = (g.exists ? (g.data().gen || 0) : 0) + 1;
+    return self._col('gens').doc(id).set({ gen: gen });
+  }).then(function () {
+    return self._col('roster').doc(id).update({ uid: '' });
+  });
+};
+FirebaseStore.prototype.addSession = function (room, atMs, leaveHrs) {
+  var self = this;
+  var s = { id: 'sess_' + atMs + '_' + OCS.studentKey(room, '').slice(1, 7), room: room,
+    atMs: atMs, endMs: atMs + 2 * 3600000, leaveHrs: leaveHrs };
+  if (this.db.sessions.some(function (x) { return x.id === s.id; }))
+    return Promise.reject(err('這個時間已經有這堂課了'));
+  return this._col('sessions').doc(s.id).set(
+    { room: s.room, atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs })
+    .then(function () { self.db.sessions.push(s); return s; });
+};
+FirebaseStore.prototype.importSeed = function () {
+  var self = this, seed = OCS.seed(Date.now()), added = { roster: 0, sessions: 0 };
+  var jobs = [];
+  seed.roster.forEach(function (r) {
+    if (!self.db.roster.some(function (x) { return x.id === r.id; })) {
+      added.roster++;
+      jobs.push(self._col('roster').doc(r.id).set(
+        { name: r.name, branch: r.branch, active: true, uid: '' })
+        .then(function () { self.db.roster.push(r); }));
+    }
+  });
+  seed.sessions.forEach(function (s) {
+    if (!self.db.sessions.some(function (x) { return x.id === s.id; })) {
+      added.sessions++;
+      jobs.push(self._col('sessions').doc(s.id).set(
+        { room: s.room, atMs: s.atMs, endMs: s.endMs, leaveHrs: s.leaveHrs })
+        .then(function () { self.db.sessions.push(s); }));
+    }
+  });
+  return Promise.all(jobs).then(function () { return added; });
+};
+FirebaseStore.prototype._postBridge = function (job) {
+  return fetch(this.config.bridgeUrl, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ secret: this.config.bridgeSecret || '', action: 'cal', job: job })
+  }).then(function (r) { return r.json(); });
+};
+FirebaseStore.prototype.syncCal = function () {
+  var self = this;
+  if (!this.config.bridgeUrl) return Promise.resolve({ pendingSetup: true, done: 0 });
+  var pending = this.db.calQueue.filter(function (j) { return j.status === 'pending'; });
+  var done = 0;
+  return pending.reduce(function (p, job) {
+    return p.then(function () {
+      return self._postBridge(job).then(function (r) {
+        if (r && r.ok) {
+          job.status = 'done'; job.tries++; done++;
+          return self._col('calQueue').doc(job.id).update({ status: 'done', tries: job.tries });
+        }
+        job.tries++;
+        return self._col('calQueue').doc(job.id).update({ tries: job.tries });
+      });
+    });
+  }, Promise.resolve()).then(function () { return { done: done, total: pending.length }; });
+};
+FirebaseStore.prototype.retryCal = function (id) {
+  var job = this.db.calQueue.filter(function (x) { return x.id === id; })[0];
+  if (!job) return Promise.resolve(null);
+  if (!this.config.bridgeUrl) return Promise.resolve({ pendingSetup: true });
+  var self = this;
+  return this._postBridge(job).then(function (r) {
+    if (r && r.ok) {
+      job.status = 'done'; job.tries++;
+      return self._col('calQueue').doc(id).update({ status: 'done', tries: job.tries })
+        .then(function () { return job; });
+    }
+    return job;
+  });
+};
+
+function create(config, firebaseImpl) {
+  config = config || {};
+  var formal = !!(config.firebaseConfig && config.firebaseConfig.apiKey &&
+    config.adminEmails && config.adminEmails.length);
+  return formal ? new FirebaseStore(config, firebaseImpl) : new DemoStore(config);
+}
+var api = { create: create, DemoStore: DemoStore, FirebaseStore: FirebaseStore };
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+global.OCSStore = api;
+})(typeof window !== 'undefined' ? window : globalThis);
