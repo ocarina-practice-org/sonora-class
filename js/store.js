@@ -121,6 +121,7 @@ DemoStore.prototype.setHoliday = function (date, on) {
     if (OCS.isMakeupRoom(s.room) && OCS.dateKey(s.atMs) === date) s.holiday = !!on; });
   this.persist(); return Promise.resolve({ date: date, on: !!on });
 };
+DemoStore.prototype.flushSync = function () { return Promise.resolve(); };
 DemoStore.prototype.syncCal = function () {
   if (!this.config.bridgeUrl && this.mode !== 'demo')
     return Promise.resolve({ pendingSetup: true, done: 0 });
@@ -149,11 +150,16 @@ function FirebaseStore(config, firebaseImpl) {
 }
 FirebaseStore.prototype.init = function () {
   var self = this;
-  if (this.fb) { this._wire(); return Promise.resolve(); }
-  return loadScript(SDK + 'firebase-app-compat.js')
-    .then(function () { return loadScript(SDK + 'firebase-auth-compat.js'); })
-    .then(function () { return loadScript(SDK + 'firebase-firestore-compat.js'); })
-    .then(function () { self.fb = global.firebase; self._wire(); });
+  if (this._initPromise) return this._initPromise; // 快取：避免重複載入 SDK
+  if (this.fb) { this._wire(); this._initPromise = Promise.resolve(); return this._initPromise; }
+  this._initPromise = loadScript(SDK + 'firebase-app-compat.js')
+    .then(function () { // auth 與 firestore 平行下載，不再串行等三支
+      return Promise.all([loadScript(SDK + 'firebase-auth-compat.js'),
+        loadScript(SDK + 'firebase-firestore-compat.js')]);
+    })
+    .then(function () { self.fb = global.firebase; self._wire(); })
+    .catch(function (e) { self._initPromise = null; throw e; });
+  return this._initPromise;
 };
 FirebaseStore.prototype._wire = function () {
   if (!this.fb.apps || !this.fb.apps.length) this.fb.initializeApp(this.config.firebaseConfig);
@@ -221,7 +227,8 @@ FirebaseStore.prototype.studentLogin = function (name, branch, pw) {
       var st = doc.data(); st.id = key; self.me = st;
       var claim = (!st.uid || st.uid !== cred.user.uid)
         ? self._col('roster').doc(key).update({ uid: cred.user.uid }) : Promise.resolve();
-      return claim.then(function () { return self._loadStudentData(st); }).then(function () { return st; });
+      /* 認領 uid 與載入資料互不相依，平行進行少等一趟 */
+      return Promise.all([claim, self._loadStudentData(st)]).then(function () { return st; });
     });
   });
 };
@@ -272,25 +279,35 @@ FirebaseStore.prototype.lineStudent = function (lineUserId) {
     var email = user && user.email;
     if (!email || email.indexOf('@op-students.example.com') < 0) return null;
     var key = email.split('@')[0].split('-')[0];
-    return self._col('lineBindings').doc(lineUserId).get().then(function (b) {
+    /* 綁定核對與名單讀取平行進行（key 由登入信箱推得，不需等綁定結果） */
+    return Promise.all([self._col('lineBindings').doc(lineUserId).get(),
+      self._col('roster').doc(key).get()]).then(function (r) {
+      var b = r[0], doc = r[1];
       if (!b.exists || b.data().sid !== key) return null;
-      return self._col('roster').doc(key).get().then(function (doc) {
-        if (!doc.exists || doc.data().active === false) return null;
-        var st = doc.data(); st.id = key; self.me = st;
-        self.db.lineBindings[lineUserId] = key;
-        return self._loadStudentData(st).then(function () { return st; });
-      });
+      if (!doc.exists || doc.data().active === false) return null;
+      var st = doc.data(); st.id = key; self.me = st;
+      self.db.lineBindings[lineUserId] = key;
+      return self._loadStudentData(st).then(function () { return st; });
     });
   }).catch(function () { return null; });
 };
 FirebaseStore.prototype._queueJob = function (job) {
   var self = this, jobs = asJobs(job);
   if (!jobs.length) return Promise.resolve();
+  /* 先把佇列寫進 Firestore（快，確保不漏），橋接同步（Apps Script 較慢）
+     改背景執行、不擋畫面；失敗留 pending，後台「立即同步」可重送。 */
   return Promise.all(jobs.map(function (j) {
     self.db.calQueue = self.db.calQueue.filter(function (x) { return x.id !== j.id; });
     self.db.calQueue.push(j);
-    return self._col('calQueue').doc(j.id).set(j).then(function () { return self._trySend(j); });
-  }));
+    return self._col('calQueue').doc(j.id).set(j);
+  })).then(function () {
+    self._syncPromise = Promise.all(jobs.map(function (j) { return self._trySend(j); }));
+    self._syncPromise.catch(function () {});
+  });
+};
+/* 等背景橋接同步完成（測試/後台需要確認時用；學員畫面不呼叫） */
+FirebaseStore.prototype.flushSync = function () {
+  return this._syncPromise || Promise.resolve();
 };
 /* 自動送橋接（行事曆/試算表）：成功標 done；失敗或未填橋接網址留 pending，
    後台同步區可重送，橋接以 job id 防重複。學員無 calQueue update 權限時忽略，
