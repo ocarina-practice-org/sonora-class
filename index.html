@@ -11,8 +11,9 @@
   <button class="btn" id="loginBtn">登入／第一次使用建立帳號</button>
   <div class="msg" id="loginMsg"></div>
   <hr>
-  <button class="btn btn-sub" id="lineBtn">用 LINE 登入（示範模擬）</button>
-  <div class="small">正式版在 LINE 官方帳號圖文選單點「我要請假」會直接進來，第一次綁定姓名＋分部後免登入。</div>
+  <button class="btn btn-sub" id="lineBtn">用 LINE 登入</button>
+  <div class="msg" id="lineMsg"></div>
+  <div class="small">在 LINE 官方帳號圖文選單點「我要請假」會直接進來，第一次綁定姓名＋分部後免登入。</div>
   <div id="lineBind" style="display:none">
     <h2>第一次使用，請綁定</h2>
     <input id="bindName" placeholder="姓名"><select id="bindBranch"></select><div class="small">綁定時請先在上方填自設密碼（正式版至少 6 字）</div>
@@ -27,9 +28,10 @@
   <h2>已請假</h2><div id="myLeaves"></div>
 </div>
 </div>
-<script src="js/config.js?v=2"></script><script src="js/core.js?v=2"></script><script src="js/store.js?v=2"></script>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="js/config.js?v=3"></script><script src="js/core.js?v=3"></script><script src="js/store.js?v=3"></script>
 <script>
-var store=OCSStore.create(OCS_CONFIG), ME=null, demoLineId=null;
+var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
 function db(){return store.db}
 function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
 function $(id){return document.getElementById(id)}
@@ -44,19 +46,61 @@ $('loginBtn').onclick=function(){
   store.studentLogin(name,branch,pw).then(function(st){ME=st;show()})
     .catch(function(e){fail('loginMsg',e)});
 };
-$('lineBtn').onclick=function(){
-  if(store.mode==='firebase'&&!OCS_CONFIG.liffId)
-    return msg('loginMsg','LINE 登入待設定（尚未填 LIFF ID），請先用姓名＋密碼登入');
-  demoLineId='demo-line-user'; // 正式版：liff.getProfile().userId
-  store.lineStudent(demoLineId).then(function(st){
+function lineFail(e){
+  msg('lineMsg','⚠️ '+((e&&e.userMsg)||(e&&e.message)||'LINE 登入失敗，請再試一次，或先用姓名＋密碼登入'));
+}
+function enterLine(userId){
+  lineUserId=userId;
+  return store.lineStudent(lineUserId).then(function(st){
     if(st){ME=st;return show();}
-    $('lineBind').style.display='block';$('lineBind').scrollIntoView();
+    $('lineBind').style.display='block';
+    msg('lineMsg','LINE 已登入，第一次使用請在下方綁定姓名＋分部',true);
+    $('lineBind').scrollIntoView();
   });
-};
+}
+function initLiff(){
+  if(!liffReady)liffReady=liff.init({liffId:OCS_CONFIG.liffId});
+  return liffReady;
+}
+function startLineLogin(){
+  if(lineBusy||ME)return Promise.resolve();
+  if(store.mode==='demo'){ // demo 模式保留模擬，不連真實 LINE
+    lineBusy=true;$('lineBtn').disabled=true;
+    return enterLine('demo-line-user').catch(lineFail).then(function(){
+      lineBusy=false;$('lineBtn').disabled=false;
+    });
+  }
+  if(!OCS_CONFIG.liffId){
+    msg('lineMsg','⚠️ LINE 登入待設定（尚未填 LIFF ID），請先用姓名＋密碼登入');
+    return Promise.resolve();
+  }
+  if(typeof liff==='undefined'){
+    msg('lineMsg','⚠️ LINE 程式載入失敗，請檢查網路後再試，或先用姓名＋密碼登入');
+    return Promise.resolve();
+  }
+  lineBusy=true;$('lineBtn').disabled=true;
+  return initLiff().then(function(){
+    if(!liff.isLoggedIn()){liff.login();return null;} // 跳轉 LINE 登入，回來後自動續走
+    return liff.getProfile();
+  }).then(function(profile){
+    if(!profile)return; // 正在跳轉登入
+    if(!profile.userId)throw new Error('取不到 LINE 使用者資料，請再試一次');
+    return enterLine(profile.userId);
+  }).catch(function(e){liffReady=null;lineFail(e);})
+    .then(function(){lineBusy=false;$('lineBtn').disabled=false;});
+}
+$('lineBtn').onclick=startLineLogin;
 $('bindBtn').onclick=function(){
-  store.bindLine(demoLineId,$('bindName').value.trim(),$('bindBranch').value,$('pw').value)
+  if(!lineUserId)return msg('bindMsg','⚠️ 請先按上方「用 LINE 登入」');
+  store.bindLine(lineUserId,$('bindName').value.trim(),$('bindBranch').value,$('pw').value)
     .then(function(st){ME=st;show()}).catch(function(e){fail('bindMsg',e)});
 };
+/* 在 LINE 內開啟（官方帳號圖文選單）自動嘗試登入，免按按鈕 */
+if(store.mode==='firebase'&&OCS_CONFIG.liffId&&typeof liff!=='undefined'){
+  initLiff().then(function(){
+    if(liff.isInClient())return startLineLogin();
+  }).catch(function(e){liffReady=null;lineFail(e);});
+}
 $('logout').onclick=function(){store.logout();ME=null;$('main').style.display='none';$('loginCard').style.display='block'};
 function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
 function show(){
