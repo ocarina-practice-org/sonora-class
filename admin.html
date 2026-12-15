@@ -1,0 +1,171 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>老師後台｜點名</title><link rel="stylesheet" href="css/style.css?v=2"></head>
+<body><div class="wrap">
+<h1>老師後台</h1><div class="small" id="modeTag"></div>
+<div id="loginCard" class="card"><h2>老師登入</h2>
+<input id="tid" placeholder="老師 Gmail（示範模式：teacher）"><input id="tpw" type="password" placeholder="密碼（示範：demo1234）">
+<button class="btn" id="loginBtn">登入</button><div class="msg" id="loginMsg"></div></div>
+<div id="main" style="display:none">
+  <div class="card"><h2 id="rollTitle">點名</h2>
+    <select id="sessSel"></select>
+    <button class="btn" id="allPresent">全部出席</button>
+    <div id="rollList"></div>
+    <div id="rollCount" class="small"></div>
+    <button class="btn" id="saveAtt">儲存點名</button><div class="msg" id="attMsg"></div>
+  </div>
+  <div class="btn-row">
+    <button class="btn btn-sub" data-pane="rosterPane">名單</button>
+    <button class="btn btn-sub" data-pane="sessPane">排課</button>
+    <button class="btn btn-sub" data-pane="sumPane">出缺席總表</button>
+    <button class="btn btn-sub" data-pane="calPane">行事曆同步</button>
+  </div>
+  <div id="rosterPane" class="card" style="display:none"><h2>名單</h2>
+    <button class="btn btn-sub" id="importSeed">一鍵匯入仙境分部 6 人名單＋試作課程</button>
+    <div class="msg" id="seedMsg"></div>
+    <input id="rName" placeholder="姓名"><select id="rBranch"></select>
+    <button class="btn" id="addStudent">加入名單</button><div class="msg" id="rMsg"></div><div id="rosterList"></div></div>
+  <div id="sessPane" class="card" style="display:none"><h2>排課</h2>
+    <select id="sRoom"></select>
+    <input id="sDate" type="datetime-local">
+    <label class="small">請假截止（課前幾小時）</label><input id="sLeaveHrs" type="number" value="24">
+    <button class="btn" id="addSession">新增課程</button><div class="msg" id="sMsg"></div><div id="sessList"></div></div>
+  <div id="sumPane" class="card" style="display:none"><h2>出缺席總表</h2>
+    <select id="sumBranch"></select>
+    <button class="btn" id="copySum">一鍵複製（貼到 Google 試算表）</button>
+    <div class="msg" id="sumMsg"></div><textarea id="sumText" readonly></textarea></div>
+  <div id="calPane" class="card" style="display:none"><h2>Google 行事曆同步</h2>
+    <div class="small">請假／補課／取消會排入佇列，由橋接程式寫入專用行事曆「陶笛樂團請假補課」。未填橋接網址時顯示待設定，紀錄排入佇列不會遺失。</div>
+    <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
+</div></div>
+<script src="js/config.js?v=2"></script><script src="js/core.js?v=2"></script><script src="js/store.js?v=2"></script>
+<script>
+var store=OCSStore.create(OCS_CONFIG),draft={};
+function db(){return store.db}
+function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function msg(id,t,ok){var e=$(id);e.textContent=t;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
+$('modeTag').textContent=OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置）':'';
+function fill(sel,items){items.forEach(function(b){var o=document.createElement('option');o.value=o.textContent=b;sel.appendChild(o)})}
+fill($('rBranch'),OCS.BRANCHES);fill($('sumBranch'),OCS.FIXED_BRANCHES);
+fill($('sRoom'),OCS.BRANCHES.concat(OCS.MAKEUP_VENUES.map(function(v){return v.room})));
+$('loginBtn').onclick=function(){
+  store.adminLogin($('tid').value.trim(),$('tpw').value).then(function(){
+    $('loginCard').style.display='none';$('main').style.display='block';initSessions();renderAll();
+  }).catch(function(e){fail('loginMsg',e)});
+};
+$('importSeed').onclick=function(){
+  store.importSeed().then(function(a){
+    msg('seedMsg','✅ 匯入完成：新增名單 '+a.roster+' 人、課程 '+a.sessions+' 堂（已存在的自動跳過）',true);
+    initSessions();renderAll();
+  }).catch(function(e){fail('seedMsg',e)});
+};
+document.querySelectorAll('[data-pane]').forEach(function(b){b.onclick=function(){
+  ['rosterPane','sessPane','sumPane','calPane'].forEach(function(p){$(p).style.display=p===b.dataset.pane?'block':'none'});
+  renderAll();
+}});
+function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
+function initSessions(){
+  var now=Date.now(),list=db().sessions.filter(function(s){return s.atMs>now-86400000}).sort(function(a,b){return a.atMs-b.atMs});
+  $('sessSel').innerHTML=list.map(function(s){return '<option value="'+s.id+'">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</option>'}).join('');
+  var today=list.filter(function(s){return new Date(s.atMs).toDateString()===new Date(now).toDateString()})[0];
+  if(today)$('sessSel').value=today.id;
+  $('sessSel').onchange=renderRoll;
+}
+function curSession(){return sessById()[$('sessSel').value]}
+function renderRoll(){
+  var s=curSession();if(!s){$('rollList').innerHTML='沒有課程，請先排課';return}
+  $('rollTitle').textContent='點名：'+OCS.fmtDT(s.atMs)+' '+s.room;
+  var rows=OCS.rollcallList(s,db().roster,db().leaves,db().makeups,sessById());
+  draft={};
+  db().att.filter(function(a){return a.session===s.id}).forEach(function(a){draft[a.sid]=a.status});
+  $('rollList').innerHTML=rows.length?rows.map(function(r){
+    if(r.status==='leave')return '<div class="row"><span class="name">'+esc(r.name)+'</span><span class="tag">'+esc(r.note)+'</span></div>';
+    var st=draft[r.sid];
+    return '<div class="row"><span class="name">'+esc(r.name)+(r.note?' <span class="small">'+esc(r.note)+'</span>':'')+'</span>'+
+      '<button data-att="'+r.sid+':present" class="'+(st==='present'?'sel':'')+'">出席</button>'+
+      '<button data-att="'+r.sid+':absent" class="'+(st==='absent'?'sel':'')+'">缺席</button></div>';
+  }).join(''):'<p>這堂沒有要點名的人</p>';
+  document.querySelectorAll('[data-att]').forEach(function(b){b.onclick=function(){
+    var p=b.dataset.att.split(':');draft[p[0]]=p[1];renderRollKeep();
+  }});
+  countRoll(rows);
+}
+function renderRollKeep(){var s=curSession(),rows=OCS.rollcallList(s,db().roster,db().leaves,db().makeups,sessById());
+  document.querySelectorAll('[data-att]').forEach(function(b){var p=b.dataset.att.split(':');
+    b.className=draft[p[0]]===p[1]?'sel':''});countRoll(rows);}
+function countRoll(rows){
+  var leave=rows.filter(function(r){return r.status==='leave'}).length;
+  var pres=Object.keys(draft).filter(function(k){return draft[k]==='present'}).length;
+  var abs=Object.keys(draft).filter(function(k){return draft[k]==='absent'}).length;
+  $('rollCount').textContent='出席 '+pres+'・缺席 '+abs+'・請假 '+leave;
+}
+$('allPresent').onclick=function(){
+  var s=curSession(),rows=OCS.rollcallList(s,db().roster,db().leaves,db().makeups,sessById());
+  rows.forEach(function(r){if(r.status!=='leave')draft[r.sid]='present'});renderRollKeep();
+};
+$('saveAtt').onclick=function(){
+  var s=curSession();if(!s)return;
+  store.saveAtt(s.id,draft).then(function(){msg('attMsg','✅ 點名已儲存',true)})
+    .catch(function(e){fail('attMsg',e)});
+};
+$('addStudent').onclick=function(){
+  var name=$('rName').value.trim();if(!name)return msg('rMsg','⚠️ 請填姓名');
+  var branch=$('rBranch').value;
+  store.addStudent(name,branch).then(function(){
+    $('rName').value='';msg('rMsg','✅ 已加入名單：'+name+'（'+branch+'）',true);renderAll();
+  }).catch(function(e){fail('rMsg',e)});
+};
+$('addSession').onclick=function(){
+  if(!$('sDate').value)return msg('sMsg','⚠️ 請選日期時間');
+  var at=new Date($('sDate').value).getTime(),room=$('sRoom').value;
+  store.addSession(room,at,+$('sLeaveHrs').value||24).then(function(){
+    msg('sMsg','✅ 已新增課程：'+OCS.fmtDT(at)+' '+room,true);initSessions();renderAll();
+  }).catch(function(e){fail('sMsg',e)});
+};
+$('copySum').onclick=function(){
+  var tsv=OCS.summaryTSV($('sumBranch').value,db().sessions,db().roster,db().leaves,db().makeups,db().att,sessById());
+  $('sumText').value=tsv;
+  if(navigator.clipboard)navigator.clipboard.writeText(tsv).then(function(){msg('sumMsg','✅ 已複製，貼到 Google 試算表即可',true)},
+    function(){msg('sumMsg','⚠️ 複製失敗，請手動複製下方文字')});
+  else{$('sumText').select();msg('sumMsg','請手動複製下方文字')}
+};
+$('syncCal').onclick=function(){
+  store.syncCal().then(function(r){
+    if(r.pendingSetup)msg('calMsg','行事曆同步待設定（尚未填橋接網址），紀錄已排入佇列不會遺失',true);
+    else msg('calMsg','✅ 已同步 '+r.done+' 筆到行事曆'+(r.simulated?'（示範模擬）':''),true);
+    renderCal();
+  }).catch(function(e){fail('calMsg',e)});
+};
+function renderCal(){
+  $('calList').innerHTML=db().calQueue.slice().reverse().map(function(j){
+    return '<div class="row"><span class="name">'+esc(j.title)+'<br><span class="small">'+OCS.fmtDT(j.startMs)+' '+esc(j.location)+'</span></span>'+
+    '<span class="tag">'+(j.status==='done'?'已同步':'待同步')+'</span>'+
+    (j.status!=='done'?'<button data-retry="'+j.id+'">重送</button>':'')+'</div>';
+  }).join('')||'<p>沒有同步紀錄</p>';
+  document.querySelectorAll('[data-retry]').forEach(function(b){b.onclick=function(){
+    store.retryCal(b.dataset.retry).then(function(j){
+      if(j&&j.pendingSetup)msg('calMsg','行事曆同步待設定（尚未填橋接網址）',true);
+      else msg('calMsg','✅ 已重送：'+(j?j.title:''),true);
+      renderCal();
+    }).catch(function(e){fail('calMsg',e)});
+  }});
+}
+function renderAll(){
+  renderRoll();renderCal();
+  $('rosterList').innerHTML=db().roster.map(function(r){
+    return '<div class="row"><span class="name">'+esc(r.name)+'（'+esc(r.branch)+'）'+(r.active===false?' 已停用':'')+'</span>'+
+    '<button data-reset="'+r.id+'">重設密碼</button><button data-toggle="'+r.id+'">'+(r.active===false?'啟用':'停用')+'</button></div>';
+  }).join('');
+  document.querySelectorAll('[data-reset]').forEach(function(b){b.onclick=function(){
+    store.resetPassword(b.dataset.reset).then(function(){
+      msg('rMsg','✅ 已重設，該學員下次登入重新設定密碼',true)}).catch(function(e){fail('rMsg',e)})}});
+  document.querySelectorAll('[data-toggle]').forEach(function(b){b.onclick=function(){
+    store.toggleStudent(b.dataset.toggle).then(renderAll).catch(function(e){fail('rMsg',e)})}});
+  $('sessList').innerHTML=db().sessions.slice().sort(function(a,b){return a.atMs-b.atMs}).map(function(s){
+    return '<div class="row"><span class="name">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</span></div>'}).join('');
+  $('sumText').value=OCS.summaryTSV($('sumBranch').value,db().sessions,db().roster,db().leaves,db().makeups,db().att,sessById());
+}
+$('sumBranch').onchange=renderAll;
+</script></body></html>

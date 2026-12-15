@@ -1,0 +1,139 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>陶笛樂團｜請假與補課</title><link rel="stylesheet" href="css/style.css?v=2"></head>
+<body><div class="wrap">
+<h1>🎵 陶笛樂團</h1><div class="small" id="modeTag"></div>
+<div id="loginCard" class="card">
+  <h2>學員登入</h2>
+  <input id="name" placeholder="姓名">
+  <select id="branch"></select>
+  <input id="pw" type="password" placeholder="自設密碼（第一次用自己設定）">
+  <button class="btn" id="loginBtn">登入／第一次使用建立帳號</button>
+  <div class="msg" id="loginMsg"></div>
+  <hr>
+  <button class="btn btn-sub" id="lineBtn">用 LINE 登入（示範模擬）</button>
+  <div class="small">正式版在 LINE 官方帳號圖文選單點「我要請假」會直接進來，第一次綁定姓名＋分部後免登入。</div>
+  <div id="lineBind" style="display:none">
+    <h2>第一次使用，請綁定</h2>
+    <input id="bindName" placeholder="姓名"><select id="bindBranch"></select><div class="small">綁定時請先在上方填自設密碼（正式版至少 6 字）</div>
+    <button class="btn" id="bindBtn">綁定 LINE 帳號</button>
+    <div class="msg" id="bindMsg"></div>
+  </div>
+</div>
+<div id="main" style="display:none">
+  <div class="card"><b id="who"></b> <button id="logout" style="float:right">登出</button></div>
+  <div id="picker"></div>
+  <h2>我的課</h2><div id="mySessions"></div>
+  <h2>已請假</h2><div id="myLeaves"></div>
+</div>
+</div>
+<script src="js/config.js?v=2"></script><script src="js/core.js?v=2"></script><script src="js/store.js?v=2"></script>
+<script>
+var store=OCSStore.create(OCS_CONFIG), ME=null, demoLineId=null;
+function db(){return store.db}
+function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function msg(id,text,ok){var e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
+$('modeTag').textContent=OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置）':'';
+[$('branch'),$('bindBranch')].forEach(function(sel){OCS.BRANCHES.forEach(function(b){var o=document.createElement('option');o.value=o.textContent=b;sel.appendChild(o)})});
+function findStudent(name,branch){return db().roster.filter(function(r){return r.name===name&&r.branch===branch&&r.active!==false})[0]}
+$('loginBtn').onclick=function(){
+  var name=$('name').value.trim(),branch=$('branch').value,pw=$('pw').value;
+  if(!name||!pw)return msg('loginMsg','⚠️ 請填姓名和密碼');
+  store.studentLogin(name,branch,pw).then(function(st){ME=st;show()})
+    .catch(function(e){fail('loginMsg',e)});
+};
+$('lineBtn').onclick=function(){
+  if(store.mode==='firebase'&&!OCS_CONFIG.liffId)
+    return msg('loginMsg','LINE 登入待設定（尚未填 LIFF ID），請先用姓名＋密碼登入');
+  demoLineId='demo-line-user'; // 正式版：liff.getProfile().userId
+  store.lineStudent(demoLineId).then(function(st){
+    if(st){ME=st;return show();}
+    $('lineBind').style.display='block';$('lineBind').scrollIntoView();
+  });
+};
+$('bindBtn').onclick=function(){
+  store.bindLine(demoLineId,$('bindName').value.trim(),$('bindBranch').value,$('pw').value)
+    .then(function(st){ME=st;show()}).catch(function(e){fail('bindMsg',e)});
+};
+$('logout').onclick=function(){store.logout();ME=null;$('main').style.display='none';$('loginCard').style.display='block'};
+function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
+function show(){
+  $('loginCard').style.display='none';$('main').style.display='block';
+  $('who').textContent=ME.name+'（'+ME.branch+'）';render();
+}
+function render(){
+  var now=Date.now(),byId=sessById();
+  var mine=db().sessions.filter(function(s){return s.room===ME.branch&&s.atMs>now-86400000})
+    .sort(function(a,b){return a.atMs-b.atMs});
+  $('mySessions').innerHTML=mine.length?mine.map(function(s){
+    var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===s.id})[0];
+    if(leave)return '';
+    var c=OCS.canLeave(ME,s,now);
+    return '<div class="card"><b>'+OCS.fmtDT(s.atMs)+'</b> '+esc(s.room)+
+      '<button class="btn" data-leave="'+s.id+'" '+(c.ok?'':'disabled')+'>'+(c.ok?'我要請假':esc(c.reason))+'</button>'+
+      '<div class="msg" id="m_'+s.id+'"></div></div>';
+  }).join('')||'<div class="card">目前沒有課程</div>':'<div class="card">目前沒有課程</div>';
+  var leaves=db().leaves.filter(function(l){return l.sid===ME.id});
+  $('myLeaves').innerHTML=leaves.length?leaves.map(function(l){
+    var s=byId[l.session],mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===l.session})[0],mkS=mk&&byId[mk.session];
+    return '<div class="card"><b>'+OCS.fmtDT(s.atMs)+'</b> 已請假<br>'+
+      (mkS?'補課：'+OCS.fmtDT(mkS.atMs)+' '+esc(mkS.room)+' ✓':'尚未預約補課')+
+      (mk?'<button class="btn btn-sub" data-cmk="'+l.session+'">取消補課</button>'
+         :'<button class="btn" data-pick="'+l.session+'">預約補課</button>'+
+          '<button class="btn btn-sub" data-cleave="'+l.session+'">取消請假</button>')+
+      '<div class="msg" id="m_'+l.session+'"></div></div>';
+  }).join(''):'<div class="card">沒有請假紀錄</div>';
+  bind();
+}
+function bind(){
+  document.querySelectorAll('[data-leave]').forEach(function(b){b.onclick=function(){doLeave(b.dataset.leave)}});
+  document.querySelectorAll('[data-pick]').forEach(function(b){b.onclick=function(){pickMakeup(b.dataset.pick)}});
+  document.querySelectorAll('[data-cmk]').forEach(function(b){b.onclick=function(){cancelMakeup(b.dataset.cmk)}});
+  document.querySelectorAll('[data-cleave]').forEach(function(b){b.onclick=function(){cancelLeave(b.dataset.cleave)}});
+}
+function doLeave(sid){
+  var s=sessById()[sid],c=OCS.canLeave(ME,s,Date.now());
+  if(!c.ok)return msg('m_'+sid,'⚠️ '+c.reason);
+  store.saveLeave({sid:ME.id,session:sid,at:Date.now()},OCS.calJob('leave',ME,s))
+    .then(function(){render();pickMakeup(sid,'已請假成功 ✓ 要預約補課嗎？')})
+    .catch(function(e){fail('m_'+sid,e)});
+}
+function pickMakeup(forId,head){
+  var from=sessById()[forId],opts=OCS.makeupOptions(db().sessions,from,Date.now());
+  $('picker').innerHTML='<div class="card"><h2>'+esc(head||'預約補課')+'</h2>'+
+    (opts.length?opts.map(function(s,i){return '<label class="opt"><input type="radio" name="mk" value="'+s.id+'" '+(i===0?'checked':'')+' style="width:auto"> '+
+      OCS.fmtDT(s.atMs)+'–'+OCS.fmtDT(s.endMs).slice(-5)+'<br>'+esc(s.room)+'</label>'}).join('')
+      :'<p>31 天內沒有可預約的補課場次</p>')+
+    (opts.length?'<button class="btn" id="mkOk">確認預約補課</button>':'')+
+    '<button class="btn btn-sub" id="mkSkip">先不用，之後再選</button><div class="msg" id="mkMsg"></div></div>';
+  $('picker').scrollIntoView();
+  $('mkSkip').onclick=function(){$('picker').innerHTML='';render()};
+  var ok=$('mkOk');if(ok)ok.onclick=function(){
+    var sel=document.querySelector('input[name=mk]:checked');if(!sel)return;
+    var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===forId})[0];
+    var s=sessById()[sel.value],c=OCS.canBookMakeup(leave,from,s,Date.now());
+    if(!c.ok)return msg('mkMsg','⚠️ '+c.reason);
+    store.saveMakeup({sid:ME.id,for:forId,session:s.id,at:Date.now()},OCS.calJob('makeup',ME,s))
+      .then(function(){$('picker').innerHTML='<div class="card">✅ 補課預約成功：'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</div>';render()})
+      .catch(function(e){fail('mkMsg',e)});
+  };
+}
+function cancelMakeup(forId){
+  var from=sessById()[forId],c=OCS.canCancelMakeup(from,Date.now());
+  if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
+  var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
+  store.deleteMakeup(ME.id,forId,mk?OCS.calJob('cancel-makeup',ME,sessById()[mk.session]):null)
+    .then(render).catch(function(e){fail('m_'+forId,e)});
+}
+function cancelLeave(forId){
+  var from=sessById()[forId];
+  var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===forId})[0];
+  var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
+  var c=OCS.canCancelLeave(leave,mk,from,Date.now());
+  if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
+  store.deleteLeave(ME.id,forId,OCS.calJob('cancel-leave',ME,from))
+    .then(render).catch(function(e){fail('m_'+forId,e)});
+}
+</script></body></html>

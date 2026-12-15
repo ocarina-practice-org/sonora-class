@@ -1,0 +1,102 @@
+rules_version = '2';
+// 陶笛樂團上課系統 Firestore 安全規則
+// ⚠️ 發佈前把 TEACHER_GMAIL_HERE 換成老師 Gmail，且須與 js/config.js 的 adminEmails 一致。
+// ⚠️ 改了這份檔案，要到 Firebase 控制台「Firestore → 規則」貼上並發佈才生效。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['elfland95@gmail.com'];
+    }
+    // 學員帳號 email 形式：<studentKey>[-世代]@op-students.example.com
+    function myKey() { return request.auth.token.email.split('@')[0].split('-')[0]; }
+    function isStudent() {
+      return request.auth != null
+        && request.auth.token.email.matches('.*@op-students[.]example[.]com');
+    }
+    function sess(id) {
+      return get(/databases/$(database)/documents/sessions/$(id)).data;
+    }
+    // 名單 roster/{studentKey}：老師管理；學員讀自己、首次登入認領 uid
+    match /roster/{id} {
+      allow read: if isAdmin() || (isStudent() && myKey() == id);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isStudent() && myKey() == id
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid'])
+            && request.resource.data.uid == request.auth.uid);
+    }
+    // 密碼世代 gens/{studentKey}：登入前要能讀（算帳號），老師寫（重設密碼）
+    match /gens/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    // 課程 sessions/{id} {room,atMs,endMs,leaveHrs}：老師寫，登入者讀
+    match /sessions/{id} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+    // 請假 leaves/{sid_session} {sid,session,at}
+    match /leaves/{id} {
+      allow read: if isAdmin() || (isStudent() && resource.data.sid == myKey());
+      allow create: if isStudent()
+        && request.resource.data.keys().hasOnly(['sid', 'session', 'at'])
+        && request.resource.data.sid == myKey()
+        && id == myKey() + '_' + request.resource.data.session
+        && get(/databases/$(database)/documents/roster/$(myKey())).data.active == true
+        && sess(request.resource.data.session).room
+             == get(/databases/$(database)/documents/roster/$(myKey())).data.branch
+        && request.time.toMillis()
+             <= sess(request.resource.data.session).atMs
+                - sess(request.resource.data.session).leaveHrs * 3600000;
+      allow delete: if isAdmin()
+        || (isStudent() && resource.data.sid == myKey()
+            && !exists(/databases/$(database)/documents/makeups/$(myKey() + '_' + resource.data.session))
+            && request.time.toMillis()
+               <= sess(resource.data.session).atMs
+                  - sess(resource.data.session).leaveHrs * 3600000);
+      allow update: if isAdmin();
+    }
+    // 補課 makeups/{sid_forSession} {sid,for,session,at}
+    match /makeups/{id} {
+      allow read: if isAdmin() || (isStudent() && resource.data.sid == myKey());
+      allow create: if isStudent()
+        && request.resource.data.keys().hasOnly(['sid', 'for', 'session', 'at'])
+        && request.resource.data.sid == myKey()
+        && id == myKey() + '_' + request.resource.data.for
+        && exists(/databases/$(database)/documents/leaves/$(myKey() + '_' + request.resource.data.for))
+        && sess(request.resource.data.session).room
+             in ['高雄本部-仙境教室', '屏東本部-尬陶笛教室']
+        && sess(request.resource.data.session).atMs > sess(request.resource.data.for).atMs
+        && sess(request.resource.data.session).atMs
+             <= sess(request.resource.data.for).atMs + 31 * 86400000
+        && request.time.toMillis() < sess(request.resource.data.session).atMs - 3600000;
+      allow delete: if isAdmin()
+        || (isStudent() && resource.data.sid == myKey()
+            && request.time.toMillis()
+               <= sess(resource.data.for).atMs - sess(resource.data.for).leaveHrs * 3600000);
+      allow update: if isAdmin();
+    }
+    // 點名 att/{sid_session} {sid,session,status}：老師寫，學員讀自己
+    match /att/{id} {
+      allow read: if isAdmin() || (isStudent() && resource.data.sid == myKey());
+      allow write: if isAdmin();
+    }
+    // LINE 綁定 lineBindings/{lineUserId} {sid,at}：學員綁自己，老師管理
+    match /lineBindings/{userId} {
+      allow read: if isAdmin() || (isStudent() && resource.data.sid == myKey());
+      allow create, update: if isStudent()
+        && request.resource.data.keys().hasOnly(['sid', 'at'])
+        && request.resource.data.sid == myKey();
+      allow delete: if isAdmin();
+    }
+    // 行事曆同步佇列 calQueue/{jobId}：學員新增自己的，老師讀/更新/重送
+    match /calQueue/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if isAdmin()
+        || (isStudent() && request.resource.data.sid == myKey()
+            && request.resource.data.status == 'pending');
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
