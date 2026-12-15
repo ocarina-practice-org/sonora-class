@@ -29,7 +29,7 @@
 </div>
 </div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="js/config.js?v=4"></script><script src="js/core.js?v=4"></script><script src="js/store.js?v=4"></script>
+<script src="js/config.js?v=6"></script><script src="js/core.js?v=6"></script><script src="js/store.js?v=6"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
 function db(){return store.db}
@@ -123,7 +123,7 @@ function render(){
   $('myLeaves').innerHTML=leaves.length?leaves.map(function(l){
     var s=byId[l.session],mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===l.session})[0],mkS=mk&&byId[mk.session];
     return '<div class="card"><b>'+OCS.fmtDT(s.atMs)+'</b> 已請假<br>'+
-      (mkS?'補課：'+OCS.fmtDT(mkS.atMs)+' '+esc(mkS.room)+' ✓':'尚未預約補課')+
+      (mkS?'補課：'+OCS.fmtDT(mkS.atMs)+' '+esc(mkS.room)+(OCS.isHolidaySession(mkS,db().holidays)?' ⚠️該日停課，請取消後改選其他日期':' ✓'):'尚未預約補課')+
       (mk?'<button class="btn btn-sub" data-cmk="'+l.session+'">取消補課</button>'
          :'<button class="btn" data-pick="'+l.session+'">預約補課</button>'+
           '<button class="btn btn-sub" data-cleave="'+l.session+'">取消請假</button>')+
@@ -140,12 +140,12 @@ function bind(){
 function doLeave(sid){
   var s=sessById()[sid],c=OCS.canLeave(ME,s,Date.now());
   if(!c.ok)return msg('m_'+sid,'⚠️ '+c.reason);
-  store.saveLeave({sid:ME.id,session:sid,at:Date.now()},OCS.calJob('leave',ME,s))
+  store.saveLeave({sid:ME.id,session:sid,at:Date.now()},[OCS.calJob('leave',ME,s),OCS.sheetJob('leave',ME,s)])
     .then(function(){render();pickMakeup(sid,'已請假成功 ✓ 要預約補課嗎？')})
     .catch(function(e){fail('m_'+sid,e)});
 }
 function pickMakeup(forId,head){
-  var from=sessById()[forId],opts=OCS.makeupOptions(db().sessions,from,Date.now());
+  var from=sessById()[forId],opts=OCS.makeupOptions(db().sessions,from,Date.now(),db().holidays);
   $('picker').innerHTML='<div class="card"><h2>'+esc(head||'預約補課')+'</h2>'+
     (opts.length?opts.map(function(s,i){return '<label class="opt"><input type="radio" name="mk" value="'+s.id+'" '+(i===0?'checked':'')+' style="width:auto"> '+
       OCS.fmtDT(s.atMs)+'–'+OCS.fmtDT(s.endMs).slice(-5)+'<br>'+esc(s.room)+'</label>'}).join('')
@@ -157,9 +157,9 @@ function pickMakeup(forId,head){
   var ok=$('mkOk');if(ok)ok.onclick=function(){
     var sel=document.querySelector('input[name=mk]:checked');if(!sel)return;
     var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===forId})[0];
-    var s=sessById()[sel.value],c=OCS.canBookMakeup(leave,from,s,Date.now());
+    var s=sessById()[sel.value],c=OCS.canBookMakeup(leave,from,s,Date.now(),db().holidays);
     if(!c.ok)return msg('mkMsg','⚠️ '+c.reason);
-    store.saveMakeup({sid:ME.id,for:forId,session:s.id,at:Date.now()},OCS.calJob('makeup',ME,s))
+    store.saveMakeup({sid:ME.id,for:forId,session:s.id,at:Date.now()},[OCS.calJob('makeup',ME,s),OCS.sheetJob('makeup',ME,s,'原課 '+OCS.fmtDT(from.atMs))])
       .then(function(){$('picker').innerHTML='<div class="card">✅ 補課預約成功：'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</div>';render()})
       .catch(function(e){fail('mkMsg',e)});
   };
@@ -168,7 +168,7 @@ function cancelMakeup(forId){
   var from=sessById()[forId],c=OCS.canCancelMakeup(from,Date.now());
   if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
   var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
-  store.deleteMakeup(ME.id,forId,mk?OCS.calJob('cancel-makeup',ME,sessById()[mk.session]):null)
+  store.deleteMakeup(ME.id,forId,mk?[OCS.calJob('cancel-makeup',ME,sessById()[mk.session]),OCS.sheetJob('cancel-makeup',ME,sessById()[mk.session])]:null)
     .then(render).catch(function(e){fail('m_'+forId,e)});
 }
 function cancelLeave(forId){
@@ -177,7 +177,7 @@ function cancelLeave(forId){
   var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
   var c=OCS.canCancelLeave(leave,mk,from,Date.now());
   if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
-  store.deleteLeave(ME.id,forId,OCS.calJob('cancel-leave',ME,from))
+  store.deleteLeave(ME.id,forId,[OCS.calJob('cancel-leave',ME,from),OCS.sheetJob('cancel-leave',ME,from)])
     .then(render).catch(function(e){fail('m_'+forId,e)});
 }
 </script></body></html>

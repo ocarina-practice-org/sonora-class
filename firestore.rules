@@ -31,7 +31,12 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-    // 課程 sessions/{id} {room,atMs,endMs,leaveHrs}：老師寫，登入者讀
+    // 停課週六 holidays/{YYYY-MM-DD} {date,at}：老師標記，登入者讀
+    match /holidays/{id} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+    // 課程 sessions/{id} {room,atMs,endMs,leaveHrs,holiday}：老師寫，登入者讀
     match /sessions/{id} {
       allow read: if request.auth != null;
       allow write: if isAdmin();
@@ -67,6 +72,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/leaves/$(myKey() + '_' + request.resource.data.for))
         && sess(request.resource.data.session).room
              in ['高雄本部-仙境教室', '屏東本部-尬陶笛教室']
+        && sess(request.resource.data.session).get('holiday', false) != true
         && sess(request.resource.data.session).atMs > sess(request.resource.data.for).atMs
         && sess(request.resource.data.session).atMs
              <= sess(request.resource.data.for).atMs + 31 * 86400000

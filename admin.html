@@ -18,7 +18,7 @@
     <button class="btn btn-sub" data-pane="rosterPane">名單</button>
     <button class="btn btn-sub" data-pane="sessPane">排課</button>
     <button class="btn btn-sub" data-pane="sumPane">出缺席總表</button>
-    <button class="btn btn-sub" data-pane="calPane">行事曆同步</button>
+    <button class="btn btn-sub" data-pane="calPane">同步（行事曆＋試算表）</button>
   </div>
   <div id="rosterPane" class="card" style="display:none"><h2>名單</h2>
     <button class="btn btn-sub" id="importSeed">一鍵匯入仙境分部 6 人名單＋試作課程</button>
@@ -29,16 +29,20 @@
     <select id="sRoom"></select>
     <input id="sDate" type="datetime-local">
     <label class="small">請假截止（課前幾小時）</label><input id="sLeaveHrs" type="number" value="24">
-    <button class="btn" id="addSession">新增課程</button><div class="msg" id="sMsg"></div><div id="sessList"></div></div>
+    <button class="btn" id="addSession">新增課程</button><div class="msg" id="sMsg"></div><div id="sessList"></div>
+    <h3>停課週六（連續假期）</h3>
+    <div class="small">勾選停課的週六：該日兩個補課時段（高雄仙境教室、屏東尬陶笛教室）不會出現在學員補課選項，點名也不列該日補課場次。已預約該日補課的學員會列在下方提醒。</div>
+    <div id="holidayList"></div><div class="msg" id="hMsg"></div>
+    <h3>⚠️ 已預約停課日補課（請通知改期）</h3><div id="holidayAlerts"></div></div>
   <div id="sumPane" class="card" style="display:none"><h2>出缺席總表</h2>
     <select id="sumBranch"></select>
     <button class="btn" id="copySum">一鍵複製（貼到 Google 試算表）</button>
     <div class="msg" id="sumMsg"></div><textarea id="sumText" readonly></textarea></div>
-  <div id="calPane" class="card" style="display:none"><h2>Google 行事曆同步</h2>
-    <div class="small">請假／補課／取消會排入佇列，由橋接程式寫入專用行事曆「陶笛樂團請假補課」。未填橋接網址時顯示待設定，紀錄排入佇列不會遺失。</div>
+  <div id="calPane" class="card" style="display:none"><h2>Google 同步（行事曆＋試算表）</h2>
+    <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
     <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
-<script src="js/config.js?v=2"></script><script src="js/core.js?v=2"></script><script src="js/store.js?v=2"></script>
+<script src="js/config.js?v=6"></script><script src="js/core.js?v=6"></script><script src="js/store.js?v=6"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG),draft={};
 function db(){return store.db}
@@ -67,7 +71,7 @@ document.querySelectorAll('[data-pane]').forEach(function(b){b.onclick=function(
 }});
 function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
 function initSessions(){
-  var now=Date.now(),list=db().sessions.filter(function(s){return s.atMs>now-86400000}).sort(function(a,b){return a.atMs-b.atMs});
+  var now=Date.now(),list=db().sessions.filter(function(s){return s.atMs>now-86400000&&!(OCS.isMakeupRoom(s.room)&&OCS.isHolidaySession(s,db().holidays))}).sort(function(a,b){return a.atMs-b.atMs});
   $('sessSel').innerHTML=list.map(function(s){return '<option value="'+s.id+'">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</option>'}).join('');
   var today=list.filter(function(s){return new Date(s.atMs).toDateString()===new Date(now).toDateString()})[0];
   if(today)$('sessSel').value=today.id;
@@ -107,7 +111,7 @@ $('allPresent').onclick=function(){
 };
 $('saveAtt').onclick=function(){
   var s=curSession();if(!s)return;
-  store.saveAtt(s.id,draft).then(function(){msg('attMsg','✅ 點名已儲存',true)})
+  store.saveAtt(s.id,draft,OCS.attSheetJobs(s,draft,db().roster)).then(function(){msg('attMsg','✅ 點名已儲存，同步試算表',true);renderCal()})
     .catch(function(e){fail('attMsg',e)});
 };
 $('addStudent').onclick=function(){
@@ -134,14 +138,14 @@ $('copySum').onclick=function(){
 $('syncCal').onclick=function(){
   store.syncCal().then(function(r){
     if(r.pendingSetup)msg('calMsg','行事曆同步待設定（尚未填橋接網址），紀錄已排入佇列不會遺失',true);
-    else msg('calMsg','✅ 已同步 '+r.done+' 筆到行事曆'+(r.simulated?'（示範模擬）':''),true);
+    else msg('calMsg','✅ 已同步 '+r.done+' 筆（行事曆＋試算表）'+(r.simulated?'（示範模擬）':''),true);
     renderCal();
   }).catch(function(e){fail('calMsg',e)});
 };
 function renderCal(){
   $('calList').innerHTML=db().calQueue.slice().reverse().map(function(j){
     return '<div class="row"><span class="name">'+esc(j.title)+'<br><span class="small">'+OCS.fmtDT(j.startMs)+' '+esc(j.location)+'</span></span>'+
-    '<span class="tag">'+(j.status==='done'?'已同步':'待同步')+'</span>'+
+    '<span class="tag">'+(j.kind==='sheet'?'試算表':'行事曆')+'・'+(j.status==='done'?'已同步':'待同步')+'</span>'+
     (j.status!=='done'?'<button data-retry="'+j.id+'">重送</button>':'')+'</div>';
   }).join('')||'<p>沒有同步紀錄</p>';
   document.querySelectorAll('[data-retry]').forEach(function(b){b.onclick=function(){
@@ -164,8 +168,28 @@ function renderAll(){
   document.querySelectorAll('[data-toggle]').forEach(function(b){b.onclick=function(){
     store.toggleStudent(b.dataset.toggle).then(renderAll).catch(function(e){fail('rMsg',e)})}});
   $('sessList').innerHTML=db().sessions.slice().sort(function(a,b){return a.atMs-b.atMs}).map(function(s){
-    return '<div class="row"><span class="name">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+'</span></div>'}).join('');
+    var hol=OCS.isMakeupRoom(s.room)&&OCS.isHolidaySession(s,db().holidays);
+    return '<div class="row"><span class="name">'+OCS.fmtDT(s.atMs)+' '+esc(s.room)+(hol?' <span class="tag">停課</span>':'')+'</span></div>'}).join('');
+  renderHolidays();
   $('sumText').value=OCS.summaryTSV($('sumBranch').value,db().sessions,db().roster,db().leaves,db().makeups,db().att,sessById());
+}
+function renderHolidays(){
+  var marked={};(db().holidays||[]).forEach(function(h){marked[h.date||h.id]=true});
+  $('holidayList').innerHTML=OCS.futureSaturdays(Date.now(),12).map(function(d){
+    var p=d.split('-');
+    return '<label class="opt"><input type="checkbox" data-holiday="'+d+'" '+(marked[d]?'checked':'')+' style="width:auto"> '+
+      (+p[1])+'/'+(+p[2])+'（六）停課</label>'}).join('');
+  document.querySelectorAll('[data-holiday]').forEach(function(c){c.onchange=function(){
+    store.setHoliday(c.dataset.holiday,c.checked).then(function(r){
+      msg('hMsg','✅ '+r.date+(r.on?' 已標記停課，該日補課選項已隱藏':' 已取消停課標記'),true);
+      initSessions();renderAll();
+    }).catch(function(e){c.checked=!c.checked;fail('hMsg',e)});
+  }});
+  var alerts=OCS.holidayAlerts(db().holidays,db().sessions,db().makeups,db().roster);
+  $('holidayAlerts').innerHTML=alerts.length?alerts.map(function(a){
+    return '<div class="row"><span class="name">'+esc(a.name)+'（'+esc(a.branch)+'）</span>'+
+    '<span class="tag">'+OCS.fmtDT(a.atMs)+' '+esc(a.room)+'</span></div>'}).join('')
+    :'<p>沒有學員預約到停課日補課</p>';
 }
 $('sumBranch').onchange=renderAll;
 </script></body></html>
