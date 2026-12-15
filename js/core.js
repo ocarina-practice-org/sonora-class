@@ -18,16 +18,43 @@ function canLeave(student, session, now) {
   if (now > leaveDeadline(session)) return { ok: false, reason: '已截止請假（課前 ' + (session.leaveHrs == null ? 24 : session.leaveHrs) + ' 小時）' };
   return { ok: true };
 }
-function canBookMakeup(leave, fromSession, makeupSession, now) {
+/* 停課週六：holidays 為 [{id:'2027-01-02',date:'2027-01-02'}] 或日期字串陣列；
+   補課場次本身 holiday=true 也視為停課（規則層同步標記）。 */
+function dateKey(ms) { var d = new Date(ms);
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function isHolidaySession(session, holidays) {
+  if (!session) return false;
+  if (session.holiday === true) return true;
+  var key = dateKey(session.atMs);
+  return (holidays || []).some(function (h) { return (typeof h === 'string' ? h : (h.date || h.id)) === key; });
+}
+function futureSaturdays(now, count) {
+  var out = [], d = new Date(now); d.setHours(12, 0, 0, 0);
+  var diff = (6 - d.getDay() + 7) % 7; d.setDate(d.getDate() + diff);
+  for (var i = 0; i < (count || 12); i++) { out.push(dateKey(d.getTime())); d.setDate(d.getDate() + 7); }
+  return out;
+}
+/* 已預約停課日補課的提醒名單（後台用） */
+function holidayAlerts(holidays, sessions, makeups, roster) {
+  var byId = {}; sessions.forEach(function (s) { byId[s.id] = s; });
+  return makeups.filter(function (m) { return isHolidaySession(byId[m.session], holidays); })
+    .map(function (m) { var s = byId[m.session];
+      var r = (roster || []).filter(function (x) { return x.id === m.sid; })[0];
+      return { sid: m.sid, name: r ? r.name : m.sid, branch: r ? r.branch : '',
+        date: dateKey(s.atMs), atMs: s.atMs, room: s.room, session: s.id, for: m.for }; })
+    .sort(function (a, b) { return a.atMs - b.atMs; });
+}
+function canBookMakeup(leave, fromSession, makeupSession, now, holidays) {
   if (!leave) return { ok: false, reason: '要先請假才能預約補課' };
   if (!makeupSession || !isMakeupRoom(makeupSession.room)) return { ok: false, reason: '補課只限高雄仙境教室、屏東尬陶笛教室' };
+  if (isHolidaySession(makeupSession, holidays)) return { ok: false, reason: '該週六停課（連續假期），請選其他補課日期' };
   if (makeupSession.atMs <= fromSession.atMs) return { ok: false, reason: '補課要在原課之後（同日較晚場次可）' };
   if (makeupSession.atMs > fromSession.atMs + 31 * DAY) return { ok: false, reason: '補課要在原課後 31 天內' };
   if (now >= makeupSession.atMs - HOUR) return { ok: false, reason: '補課預約已截止（補課前 1 小時）' };
   return { ok: true };
 }
-function makeupOptions(sessions, fromSession, now) {
-  return sessions.filter(function (s) { return canBookMakeup({ id: 'x' }, fromSession, s, now).ok; })
+function makeupOptions(sessions, fromSession, now, holidays) {
+  return sessions.filter(function (s) { return canBookMakeup({ id: 'x' }, fromSession, s, now, holidays).ok; })
     .sort(function (a, b) { return a.atMs - b.atMs; });
 }
 function canCancelLeave(leave, makeup, fromSession, now) {
@@ -83,9 +110,31 @@ function fmtDT(ms) { var d = new Date(ms); return fmtDate(ms) + '（' + '日一�
 function calJob(type, student, session, extra) {
   var title = (type === 'leave' ? '請假：' : type === 'makeup' ? '補課：' : '取消：') +
     student.name + '（' + student.branch + '）' + (extra || '');
-  return { id: 'cal_' + type + '_' + student.id + '_' + session.id, sid: student.id,
+  return { id: 'cal_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'cal',
     type: type, title: title, startMs: session.atMs, endMs: session.endMs || session.atMs + 2 * HOUR,
     location: session.room, status: 'pending', tries: 0, createdAt: Date.now() };
+}
+/* 試算表同步 job：與 cal job 共用 calQueue 佇列，kind='sheet' 時橋接走 action 'sheet'。
+   欄位對應試算表：日期、學員、分部、類型、場地、時間、備註（+ job id 防重複）。 */
+var SHEET_TYPES = { leave: '請假', makeup: '補課', 'cancel-leave': '取消請假',
+  'cancel-makeup': '取消補課', present: '出席', absent: '缺席' };
+function sheetJob(type, student, session, note) {
+  var label = SHEET_TYPES[type] || type;
+  return { id: 'sheet_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'sheet',
+    type: type, label: label, title: label + '：' + student.name + '（' + student.branch + '）',
+    date: dateKey(session.atMs), name: student.name, branch: student.branch,
+    room: session.room, location: session.room,
+    time: fmtDT(session.atMs).slice(-5) + '–' + fmtDT(session.endMs || session.atMs + 2 * HOUR).slice(-5),
+    note: note || '', startMs: session.atMs, endMs: session.endMs || session.atMs + 2 * HOUR,
+    status: 'pending', tries: 0, createdAt: Date.now() };
+}
+/* 點名儲存 → 每位學員一列出席/缺席（id 含 status，改狀態會新增一列、重存同狀態防重複） */
+function attSheetJobs(session, draft, roster) {
+  return Object.keys(draft).map(function (sid) {
+    var r = (roster || []).filter(function (x) { return x.id === sid; })[0] ||
+      { id: sid, name: sid, branch: '' };
+    return sheetJob(draft[sid], r, session, '');
+  });
 }
 
 /* ---------- Demo 資料層 ---------- */
@@ -110,7 +159,7 @@ function seed(now) {
     sessions.push({ id: 'mk_' + i + '_' + at, room: v.room, atMs: at, endMs: end.getTime(), leaveHrs: 24 });
   });
   return { roster: roster, accounts: {}, sessions: sessions, leaves: [], makeups: [], att: [],
-    calQueue: [], lineBindings: {}, seq: 100 };
+    calQueue: [], lineBindings: {}, holidays: [], seq: 100 };
 }
 var KEY = 'ocs_demo_v2'; /* v2：換仙境分部真名單試作，舊示範資料不沿用 */
 function load() {
@@ -130,9 +179,10 @@ function studentKey(name, branch) {
 function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return 'h' + h; }
 
 var api = { BRANCHES: BRANCHES, FIXED_BRANCHES: FIXED_BRANCHES, MAKEUP_VENUES: MAKEUP_VENUES,
-  isMakeupRoom: isMakeupRoom, canLeave: canLeave, canBookMakeup: canBookMakeup, makeupOptions: makeupOptions,
+  isMakeupRoom: isMakeupRoom, dateKey: dateKey, isHolidaySession: isHolidaySession,
+  futureSaturdays: futureSaturdays, holidayAlerts: holidayAlerts, canLeave: canLeave, canBookMakeup: canBookMakeup, makeupOptions: makeupOptions,
   canCancelLeave: canCancelLeave, canCancelMakeup: canCancelMakeup, rollcallList: rollcallList,
-  summaryTSV: summaryTSV, fmtDate: fmtDate, fmtDT: fmtDT, calJob: calJob, seed: seed, load: load, save: save, hash: hash, studentKey: studentKey };
+  summaryTSV: summaryTSV, fmtDate: fmtDate, fmtDT: fmtDT, calJob: calJob, sheetJob: sheetJob, attSheetJobs: attSheetJobs, seed: seed, load: load, save: save, hash: hash, studentKey: studentKey };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 global.OCS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
