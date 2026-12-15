@@ -42,7 +42,7 @@
     <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
     <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
-<script src="js/config.js?v=8"></script><script src="js/core.js?v=8"></script><script src="js/store.js?v=8"></script>
+<script src="js/config.js?v=9"></script><script src="js/core.js?v=9"></script><script src="js/store.js?v=9"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG),draft={};
 function db(){return store.db}
@@ -115,7 +115,7 @@ $('allPresent').onclick=function(){
 };
 $('saveAtt').onclick=function(){
   var s=curSession();if(!s)return;
-  store.saveAtt(s.id,draft,OCS.attSheetJobs(s,draft,db().roster)).then(function(){msg('attMsg','✅ 點名已儲存，同步試算表',true);renderCal()})
+  store.saveAtt(s.id,draft,OCS.attSheetJobs(s,draft,db().roster)).then(function(){msg('attMsg','✅ 點名已儲存，同步試算表',true);renderCal();if(store.flushSync)store.flushSync().then(renderCal)})
     .catch(function(e){fail('attMsg',e)});
 };
 $('addStudent').onclick=function(){

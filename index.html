@@ -29,9 +29,18 @@
 </div>
 </div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="js/config.js?v=8"></script><script src="js/core.js?v=8"></script><script src="js/store.js?v=8"></script>
+<script src="js/config.js?v=9"></script><script src="js/core.js?v=9"></script><script src="js/store.js?v=9"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
+/* 預載 Firebase SDK：與 LIFF 初始化平行下載，登入時不用再等 */
+if(store.mode==='firebase'&&store.init)store.init().catch(function(){});
+/* 按鈕 loading：處理中禁用並改字，避免沒反應感與連點重送 */
+function busy(btn,promise,label){
+  if(!btn)return promise;
+  var old=btn.textContent;btn.disabled=true;btn.textContent=label||'處理中…';
+  return promise.then(function(r){btn.disabled=false;btn.textContent=old;return r},
+    function(e){btn.disabled=false;btn.textContent=old;throw e});
+}
 function db(){return store.db}
 function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||'操作失敗，請再試一次'))}
 function $(id){return document.getElementById(id)}
@@ -43,8 +52,8 @@ function findStudent(name,branch){return db().roster.filter(function(r){return r
 $('loginBtn').onclick=function(){
   var name=$('name').value.trim(),branch=$('branch').value,pw=$('pw').value;
   if(!name||!pw)return msg('loginMsg','⚠️ 請填姓名和密碼');
-  store.studentLogin(name,branch,pw).then(function(st){ME=st;show()})
-    .catch(function(e){fail('loginMsg',e)});
+  busy($('loginBtn'),store.studentLogin(name,branch,pw),'登入中…')
+    .then(function(st){ME=st;show()}).catch(function(e){fail('loginMsg',e)});
 };
 function lineFail(e){
   msg('lineMsg','⚠️ '+((e&&e.userMsg)||(e&&e.message)||'LINE 登入失敗，請再試一次，或先用姓名＋密碼登入'));
@@ -65,9 +74,9 @@ function initLiff(){
 function startLineLogin(){
   if(lineBusy||ME)return Promise.resolve();
   if(store.mode==='demo'){ // demo 模式保留模擬，不連真實 LINE
-    lineBusy=true;$('lineBtn').disabled=true;
+    lineBusy=true;$('lineBtn').disabled=true;$('lineBtn').textContent='登入中…';
     return enterLine('demo-line-user').catch(lineFail).then(function(){
-      lineBusy=false;$('lineBtn').disabled=false;
+      lineBusy=false;$('lineBtn').disabled=false;$('lineBtn').textContent='用 LINE 登入';
     });
   }
   if(!OCS_CONFIG.liffId){
@@ -78,7 +87,7 @@ function startLineLogin(){
     msg('lineMsg','⚠️ LINE 程式載入失敗，請檢查網路後再試，或先用姓名＋密碼登入');
     return Promise.resolve();
   }
-  lineBusy=true;$('lineBtn').disabled=true;
+  lineBusy=true;$('lineBtn').disabled=true;$('lineBtn').textContent='登入中…';
   return initLiff().then(function(){
     if(!liff.isLoggedIn()){liff.login();return null;} // 跳轉 LINE 登入，回來後自動續走
     return liff.getProfile();
@@ -87,12 +96,12 @@ function startLineLogin(){
     if(!profile.userId)throw new Error('取不到 LINE 使用者資料，請再試一次');
     return enterLine(profile.userId);
   }).catch(function(e){liffReady=null;lineFail(e);})
-    .then(function(){lineBusy=false;$('lineBtn').disabled=false;});
+    .then(function(){lineBusy=false;$('lineBtn').disabled=false;$('lineBtn').textContent='用 LINE 登入';});
 }
 $('lineBtn').onclick=startLineLogin;
 $('bindBtn').onclick=function(){
   if(!lineUserId)return msg('bindMsg','⚠️ 請先按上方「用 LINE 登入」');
-  store.bindLine(lineUserId,$('bindName').value.trim(),$('bindBranch').value,$('pw').value)
+  busy($('bindBtn'),store.bindLine(lineUserId,$('bindName').value.trim(),$('bindBranch').value,$('pw').value),'綁定中…')
     .then(function(st){ME=st;show()}).catch(function(e){fail('bindMsg',e)});
 };
 /* 在 LINE 內開啟（官方帳號圖文選單）自動嘗試登入，免按按鈕 */
@@ -132,15 +141,15 @@ function render(){
   bind();
 }
 function bind(){
-  document.querySelectorAll('[data-leave]').forEach(function(b){b.onclick=function(){doLeave(b.dataset.leave)}});
+  document.querySelectorAll('[data-leave]').forEach(function(b){b.onclick=function(){doLeave(b.dataset.leave,b)}});
   document.querySelectorAll('[data-pick]').forEach(function(b){b.onclick=function(){pickMakeup(b.dataset.pick)}});
-  document.querySelectorAll('[data-cmk]').forEach(function(b){b.onclick=function(){cancelMakeup(b.dataset.cmk)}});
-  document.querySelectorAll('[data-cleave]').forEach(function(b){b.onclick=function(){cancelLeave(b.dataset.cleave)}});
+  document.querySelectorAll('[data-cmk]').forEach(function(b){b.onclick=function(){cancelMakeup(b.dataset.cmk,b)}});
+  document.querySelectorAll('[data-cleave]').forEach(function(b){b.onclick=function(){cancelLeave(b.dataset.cleave,b)}});
 }
-function doLeave(sid){
+function doLeave(sid,btn){
   var s=sessById()[sid],c=OCS.canLeave(ME,s,Date.now());
   if(!c.ok)return msg('m_'+sid,'⚠️ '+c.reason);
-  store.saveLeave({sid:ME.id,session:sid,at:Date.now()},[OCS.calJob('leave',ME,s),OCS.sheetJob('leave',ME,s)])
+  busy(btn,store.saveLeave({sid:ME.id,session:sid,at:Date.now()},[OCS.calJob('leave',ME,s),OCS.sheetJob('leave',ME,s)]),'請假中…')
     .then(function(){render();pickMakeup(sid,'已請假成功 ✓ 要預約補課嗎？')})
     .catch(function(e){fail('m_'+sid,e)});
 }
@@ -177,25 +186,25 @@ function pickMakeup(forId,head,region){
     var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===forId})[0];
     var s=sessById()[sel.value],c=OCS.canBookMakeup(leave,from,s,Date.now(),db().holidays);
     if(!c.ok)return msg('mkMsg','⚠️ '+c.reason);
-    store.saveMakeup({sid:ME.id,for:forId,session:s.id,at:Date.now()},[OCS.calJob('makeup',ME,s),OCS.sheetJob('makeup',ME,s,'原課 '+OCS.fmtDT(from.atMs))])
+    busy(ok,store.saveMakeup({sid:ME.id,for:forId,session:s.id,at:Date.now()},[OCS.calJob('makeup',ME,s),OCS.sheetJob('makeup',ME,s,'原課 '+OCS.fmtDT(from.atMs))]),'預約中…')
       .then(function(){$('picker').innerHTML='<div class="card">✅ 補課預約成功：'+OCS.fmtDT(s.atMs)+' '+esc(OCS.displayRoom(s.room))+'</div>';render()})
       .catch(function(e){fail('mkMsg',e)});
   };
 }
-function cancelMakeup(forId){
+function cancelMakeup(forId,btn){
   var from=sessById()[forId],c=OCS.canCancelMakeup(from,Date.now());
   if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
   var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
-  store.deleteMakeup(ME.id,forId,mk?[OCS.calJob('cancel-makeup',ME,sessById()[mk.session]),OCS.sheetJob('cancel-makeup',ME,sessById()[mk.session])]:null)
+  busy(btn,store.deleteMakeup(ME.id,forId,mk?[OCS.calJob('cancel-makeup',ME,sessById()[mk.session]),OCS.sheetJob('cancel-makeup',ME,sessById()[mk.session])]:null),'取消中…')
     .then(render).catch(function(e){fail('m_'+forId,e)});
 }
-function cancelLeave(forId){
+function cancelLeave(forId,btn){
   var from=sessById()[forId];
   var leave=db().leaves.filter(function(l){return l.sid===ME.id&&l.session===forId})[0];
   var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
   var c=OCS.canCancelLeave(leave,mk,from,Date.now());
   if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
-  store.deleteLeave(ME.id,forId,[OCS.calJob('cancel-leave',ME,from),OCS.sheetJob('cancel-leave',ME,from)])
+  busy(btn,store.deleteLeave(ME.id,forId,[OCS.calJob('cancel-leave',ME,from),OCS.sheetJob('cancel-leave',ME,from)]),'取消中…')
     .then(render).catch(function(e){fail('m_'+forId,e)});
 }
 </script></body></html>
