@@ -224,9 +224,37 @@ FirebaseStore.prototype.bindLine = function (lineUserId, name, branch, pw) {
         self.db.lineBindings[lineUserId] = st.id; return st; });
   });
 };
-FirebaseStore.prototype.lineStudent = function () {
-  /* 正式版靠 Firebase 登入狀態保持；已登入學員直接回傳，未登入需綁定流程 */
-  return Promise.resolve(this.me);
+FirebaseStore.prototype.lineStudent = function (lineUserId) {
+  /* 綁定後免登入：靠 Firebase 登入狀態保持（關閉 LIFF 再開仍在），
+     再核對 lineBindings 的 sid 與登入學員一致才直接進主畫面。
+     沒有登入狀態、綁定不存在或不一致（例如換了 LINE 帳號）→ 回傳 null 走綁定流程。 */
+  var self = this;
+  if (this.me) {
+    var bound = this.db.lineBindings[lineUserId];
+    return Promise.resolve(!bound || bound === this.me.id ? this.me : null);
+  }
+  return this.init().then(function () {
+    return new Promise(function (resolve) {
+      if (!self.auth.onAuthStateChanged) return resolve(self.auth.currentUser || null);
+      var unsub = self.auth.onAuthStateChanged(function (user) {
+        if (unsub) unsub();
+        resolve(user || null);
+      });
+    });
+  }).then(function (user) {
+    var email = user && user.email;
+    if (!email || email.indexOf('@op-students.example.com') < 0) return null;
+    var key = email.split('@')[0].split('-')[0];
+    return self._col('lineBindings').doc(lineUserId).get().then(function (b) {
+      if (!b.exists || b.data().sid !== key) return null;
+      return self._col('roster').doc(key).get().then(function (doc) {
+        if (!doc.exists || doc.data().active === false) return null;
+        var st = doc.data(); st.id = key; self.me = st;
+        self.db.lineBindings[lineUserId] = key;
+        return self._loadStudentData(st).then(function () { return st; });
+      });
+    });
+  }).catch(function () { return null; });
 };
 FirebaseStore.prototype._queueJob = function (job) {
   if (!job) return Promise.resolve();
