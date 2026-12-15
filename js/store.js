@@ -318,10 +318,10 @@ FirebaseStore.prototype._queueJob = function (job) {
     self.db.calQueue.push(j);
     return self._col('calQueue').doc(j.id).set(j).catch(function (e) {
       if (!e || e.code !== 'permission-denied') throw e;
-      j.id = j.id + '_' + Date.now();
+      j.id = j.id + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       return self._col('calQueue').doc(j.id).set(j);
     }).catch(function (e) { j.queueError = (e && e.code) || 'queue-failed'; });
-  })).then(function () {
+  })).catch(function () { /* 佇列任何失敗都不擋主操作 */ }).then(function () {
     self._syncPromise = Promise.all(jobs.map(function (j) { return self._trySend(j); }));
     self._syncPromise.catch(function () {});
   });

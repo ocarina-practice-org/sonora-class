@@ -168,10 +168,13 @@ function summaryTSV(branch, sessions, roster, leaves, makeups, att, sessionsById
 function fmtDate(ms) { if (!ms) return ''; var d = new Date(ms); return (d.getMonth() + 1) + '/' + d.getDate(); }
 function fmtDT(ms) { var d = new Date(ms); return fmtDate(ms) + '（' + '日一二三四五六'[d.getDay()] + '）' +
   ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+/* 佇列 job id 每次操作唯一：重複請假/取消/再預約不會撞到舊 calQueue 文件
+   （學員對已存在文件 set=update、規則只准老師 update，曾誤報操作失敗） */
+function jobUid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function calJob(type, student, session, extra) {
   var title = (type === 'leave' ? '請假：' : type === 'makeup' ? '補課：' : '取消：') +
     student.name + '（' + displayBranch(student.branch) + '）' + (extra || '');
-  return { id: 'cal_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'cal',
+  return { id: 'cal_' + type + '_' + student.id + '_' + session.id + '_' + jobUid(), sid: student.id, kind: 'cal',
     type: type, title: title, startMs: session.atMs, endMs: session.endMs || session.atMs + 2 * HOUR,
     location: displayRoom(session.room), status: 'pending', tries: 0, createdAt: Date.now() };
 }
@@ -181,7 +184,7 @@ var SHEET_TYPES = { leave: '請假', makeup: '補課', 'cancel-leave': '取消�
   'cancel-makeup': '取消補課', present: '出席', absent: '缺席' };
 function sheetJob(type, student, session, note) {
   var label = SHEET_TYPES[type] || type;
-  return { id: 'sheet_' + type + '_' + student.id + '_' + session.id, sid: student.id, kind: 'sheet',
+  return { id: 'sheet_' + type + '_' + student.id + '_' + session.id + '_' + jobUid(), sid: student.id, kind: 'sheet',
     type: type, label: label, title: label + '：' + student.name + '（' + displayBranch(student.branch) + '）',
     date: dateKey(session.atMs), name: student.name, branch: displayBranch(student.branch),
     room: displayRoom(session.room), location: displayRoom(session.room),
@@ -194,7 +197,9 @@ function attSheetJobs(session, draft, roster) {
   return Object.keys(draft).map(function (sid) {
     var r = (roster || []).filter(function (x) { return x.id === sid; })[0] ||
       { id: sid, name: sid, branch: '' };
-    return sheetJob(draft[sid], r, session, '');
+    var j = sheetJob(draft[sid], r, session, '');
+    j.id = 'sheet_' + draft[sid] + '_' + sid + '_' + session.id; // 點名重存同狀態防重複（老師有 update 權限）
+    return j;
   });
 }
 
