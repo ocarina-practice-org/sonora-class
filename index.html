@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>陶笛樂團｜請假與補課</title><link rel="stylesheet" href="css/style.css?v=7"></head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>陶笛樂團｜請假與補課</title><link rel="stylesheet" href="css/style.css?v=11"></head>
 <body class="student-page"><div class="wrap">
 <h1>🎵 陶笛樂團</h1><div class="small" id="modeTag"></div>
 <div id="loginCard" class="card">
@@ -29,7 +29,7 @@
 </div>
 </div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="js/config.js?v=10"></script><script src="js/core.js?v=10"></script><script src="js/store.js?v=10"></script>
+<script src="js/config.js?v=11"></script><script src="js/core.js?v=11"></script><script src="js/store.js?v=11"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
 /* 預載 Firebase SDK：與 LIFF 初始化平行下載，登入時不用再等 */
@@ -42,11 +42,11 @@ function busy(btn,promise,label){
     function(e){btn.disabled=false;btn.textContent=old;throw e});
 }
 function db(){return store.db}
-function fail(id,e){msg(id,'⚠️ '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
+function fail(id,e){msg(id,'⚠️ [v11] '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,text,ok){var e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
-$('modeTag').textContent=OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置）':'';
+$('modeTag').textContent=(OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置） ':'')+'v11';
 [$('branch'),$('bindBranch')].forEach(function(sel){OCS.BRANCHES.forEach(function(b){var o=document.createElement('option');o.value=b;o.textContent=OCS.displayBranch(b);sel.appendChild(o)})});
 function findStudent(name,branch){return db().roster.filter(function(r){return r.name===name&&r.branch===branch&&r.active!==false})[0]}
 $('loginBtn').onclick=function(){
@@ -196,7 +196,7 @@ function cancelMakeup(forId,btn){
   var from=sessById()[forId],c=OCS.canCancelMakeup(from,Date.now());
   if(!c.ok)return msg('m_'+forId,'⚠️ '+c.reason);
   var mk=db().makeups.filter(function(m){return m.sid===ME.id&&m.for===forId})[0];
-  busy(btn,store.deleteMakeup(ME.id,forId,mk?[OCS.calJob('cancel-makeup',ME,sessById()[mk.session]),OCS.sheetJob('cancel-makeup',ME,sessById()[mk.session])]:null),'取消中…')
+  busy(btn,store.deleteMakeup(ME.id,forId,(mk&&sessById()[mk.session])?[OCS.calJob('cancel-makeup',ME,sessById()[mk.session]),OCS.sheetJob('cancel-makeup',ME,sessById()[mk.session])]:null),'取消中…')
     .then(render).catch(function(e){fail('m_'+forId,e)});
 }
 function cancelLeave(forId,btn){
