@@ -7,6 +7,18 @@
 var OCS = global.OCS || (typeof require !== 'undefined' ? require('./core.js') : null);
 
 function err(msg) { var e = new Error(msg); e.userMsg = msg; return e; }
+/* Firestore 錯誤轉具體中文原因（畫面不再只顯示「操作失敗」） */
+function wrapErr(e, action) {
+  if (!e || e.userMsg) return e;
+  var code = e.code || '';
+  var msg = code === 'permission-denied'
+    ? action + '被系統拒絕（權限不足）：可能已經操作過、已截止，或名單狀態異常。請先重新整理確認紀錄；若紀錄已出現，代表其實已成功'
+    : (code === 'unavailable' || code === 'deadline-exceeded' || /network|offline/i.test(e.message || ''))
+    ? action + '失敗：網路連線不穩，請檢查網路後再試一次'
+    : code === 'not-found' ? action + '失敗：找不到這筆資料（可能已被老師處理），請重新整理'
+    : action + '失敗' + (code ? '（' + code + '）' : '') + '，請再試一次；持續失敗請截圖給老師';
+  var w = err(msg); w.code = code; w.cause = e; return w;
+}
 function asJobs(job) { return !job ? [] : (Array.isArray(job) ? job : [job]); }
 function kindOfRoom(room) {
   return (room === '仙境教室' || room === '屏東教室') ? 'makeup' : 'class';
@@ -295,11 +307,20 @@ FirebaseStore.prototype._queueJob = function (job) {
   var self = this, jobs = asJobs(job);
   if (!jobs.length) return Promise.resolve();
   /* 先把佇列寫進 Firestore（快，確保不漏），橋接同步（Apps Script 較慢）
-     改背景執行、不擋畫面；失敗留 pending，後台「立即同步」可重送。 */
+     改背景執行、不擋畫面；失敗留 pending，後台「立即同步」可重送。
+     ⚠️ 佇列寫入失敗絕不能讓已成功的請假/補課被誤報失敗（2026-12-15 實例：
+     同 id 佇列文件已存在時，學員 set=update、規則只准老師 update →
+     permission-denied，請假其實已寫入卻顯示「操作失敗」且畫面未更新）。
+     同 id 已存在就換新 id 重新建立（學員有 create 權限），橋接以新 id
+     防重複、試算表也會多一列新紀錄；再失敗就留記憶體 pending 背景直送。 */
   return Promise.all(jobs.map(function (j) {
     self.db.calQueue = self.db.calQueue.filter(function (x) { return x.id !== j.id; });
     self.db.calQueue.push(j);
-    return self._col('calQueue').doc(j.id).set(j);
+    return self._col('calQueue').doc(j.id).set(j).catch(function (e) {
+      if (!e || e.code !== 'permission-denied') throw e;
+      j.id = j.id + '_' + Date.now();
+      return self._col('calQueue').doc(j.id).set(j);
+    }).catch(function (e) { j.queueError = (e && e.code) || 'queue-failed'; });
   })).then(function () {
     self._syncPromise = Promise.all(jobs.map(function (j) { return self._trySend(j); }));
     self._syncPromise.catch(function () {});
@@ -329,26 +350,36 @@ FirebaseStore.prototype._trySend = function (job) {
 FirebaseStore.prototype.saveLeave = function (leave, job) {
   var self = this;
   return this._col('leaves').doc(leave.sid + '_' + leave.session).set(leave)
-    .then(function () { self.db.leaves.push(leave); return self._queueJob(job); });
+    .then(function () {
+      if (!self.db.leaves.some(function (l) { return l.sid === leave.sid && l.session === leave.session; }))
+        self.db.leaves.push(leave);
+      return self._queueJob(job);
+    })
+    .catch(function (e) { throw wrapErr(e, '請假'); });
 };
 FirebaseStore.prototype.saveMakeup = function (mk, job) {
   var self = this;
   return this._col('makeups').doc(mk.sid + '_' + mk.for).set(mk)
-    .then(function () { self.db.makeups.push(mk); return self._queueJob(job); });
+    .then(function () {
+      if (!self.db.makeups.some(function (m) { return m.sid === mk.sid && m.for === mk.for; }))
+        self.db.makeups.push(mk);
+      return self._queueJob(job);
+    })
+    .catch(function (e) { throw wrapErr(e, '預約補課'); });
 };
 FirebaseStore.prototype.deleteMakeup = function (sid, forId, job) {
   var self = this;
   return this._col('makeups').doc(sid + '_' + forId).delete().then(function () {
     self.db.makeups = self.db.makeups.filter(function (m) { return !(m.sid === sid && m.for === forId); });
     return self._queueJob(job);
-  });
+  }).catch(function (e) { throw wrapErr(e, '取消補課'); });
 };
 FirebaseStore.prototype.deleteLeave = function (sid, sessionId, job) {
   var self = this;
   return this._col('leaves').doc(sid + '_' + sessionId).delete().then(function () {
     self.db.leaves = self.db.leaves.filter(function (l) { return !(l.sid === sid && l.session === sessionId); });
     return self._queueJob(job);
-  });
+  }).catch(function (e) { throw wrapErr(e, '取消請假'); });
 };
 FirebaseStore.prototype.saveAtt = function (sessionId, draft, jobs) {
   var self = this, batch = this.fs.batch();
@@ -361,7 +392,7 @@ FirebaseStore.prototype.saveAtt = function (sessionId, draft, jobs) {
     Object.keys(draft).forEach(function (sid) {
       self.db.att.push({ sid: sid, session: sessionId, status: draft[sid] }); });
     return self._queueJob(jobs);
-  });
+  }).catch(function (e) { throw wrapErr(e, '點名儲存'); });
 };
 FirebaseStore.prototype.addStudent = function (name, branch) {
   var self = this, id = OCS.studentKey(name, branch);
