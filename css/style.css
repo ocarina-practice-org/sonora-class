@@ -14,3 +14,43 @@ input,select{width:100%;padding:14px;font-size:18px;border:1px solid #ccc;border
 .row button.sel{background:#2e7d5b;color:#fff;border-color:#2e7d5b}
 label.opt{display:block;padding:14px;border:1px solid #ccc;border-radius:12px;margin:8px 0;cursor:pointer}
 textarea{width:100%;min-height:120px;font-size:15px}
+
+/* ===== 學員頁 C 天空藍版面（僅 body.student-page，後台不受影響） ===== */
+body.student-page{
+  min-height:100vh;font-size:20px;color:#1d3557;
+  background:linear-gradient(180deg,#c8dcf5 0%,#9fc3ec 45%,#82aae1 100%);
+  background-attachment:fixed;position:relative;
+}
+/* 淡淡音符：內嵌 SVG 平鋪，不用外部圖片 */
+body.student-page::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Ctext x='18' y='62' font-size='52' fill='%23ffffff' fill-opacity='0.28' transform='rotate(-12 40 50)'%3E%E2%99%AA%3C/text%3E%3Ctext x='128' y='140' font-size='40' fill='%23ffffff' fill-opacity='0.20' transform='rotate(10 145 125)'%3E%E2%99%AB%3C/text%3E%3Ctext x='60' y='205' font-size='34' fill='%23ffffff' fill-opacity='0.16' transform='rotate(-6 75 195)'%3E%E2%99%A9%3C/text%3E%3C/svg%3E");
+  background-size:220px 220px;
+}
+body.student-page .wrap{position:relative;z-index:1;padding:22px 16px 40px}
+body.student-page h1{font-size:34px;text-align:center;color:#1e4a7a;margin:14px 0 4px;letter-spacing:2px}
+body.student-page h2{font-size:26px;color:#1e4a7a}
+body.student-page #modeTag{text-align:center}
+body.student-page .card{
+  background:rgba(255,255,255,.96);border-radius:22px;padding:24px 20px;
+  box-shadow:0 10px 30px rgba(30,74,122,.22);
+}
+body.student-page #loginCard{margin-top:18px}
+body.student-page #loginCard h2{text-align:center;margin-top:2px}
+body.student-page input,body.student-page select{
+  font-size:22px;padding:18px 16px;border:2px solid #b9d2ee;border-radius:16px;margin:9px 0;background:#fff;
+}
+body.student-page input:focus,body.student-page select:focus{outline:3px solid rgba(47,111,180,.35);border-color:#2f6fb4}
+body.student-page .btn{
+  font-size:23px;font-weight:700;padding:19px 14px;border-radius:999px;margin:12px 0;
+  background:#2f6fb4;box-shadow:0 5px 14px rgba(47,111,180,.35);
+}
+body.student-page .btn:active{transform:translateY(1px)}
+body.student-page .btn-sub{background:#e3edf9;color:#1e4a7a;box-shadow:none}
+body.student-page #lineBtn{background:#06c755;color:#fff;box-shadow:0 5px 14px rgba(6,199,85,.35)}
+body.student-page .btn:disabled{background:#a9bfd6;box-shadow:none}
+body.student-page .small{font-size:17px;color:#47617f;line-height:1.55}
+body.student-page .msg{font-size:19px;padding:14px;border-radius:14px}
+body.student-page label.opt{font-size:21px;padding:18px;border:2px solid #b9d2ee;border-radius:16px;background:#fff}
+body.student-page hr{border:0;border-top:2px dashed #c4d9f2;margin:18px 0}
+body.student-page #logout{font-size:18px;padding:10px 18px;border-radius:999px;border:2px solid #b9d2ee;background:#e3edf9;color:#1e4a7a;cursor:pointer}
