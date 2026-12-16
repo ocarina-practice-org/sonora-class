@@ -30,6 +30,19 @@ var DAY = 86400000, HOUR = 3600000;
 function canonicalRoom(room) { return ROOM_ALIAS[room] || room; }
 function displayRoom(room) { return canonicalRoom(room); }
 function displayBranch(branch) { return BRANCH_LABEL[branch] || branch; }
+/* 上課進度：分教室填寫（下拉順序依老師指定） */
+var PROGRESS_ROOMS = ['仙境教室', '港和教室', '里港教室', '屏東教室'];
+function roomOfBranch(branch) { return canonicalRoom(branch); }
+/* 進度排序：日期新到舊，同日以建立時間新到舊 */
+function sortProgress(list) {
+  return (list || []).slice().sort(function (a, b) {
+    return a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0)
+      : (a.date < b.date ? 1 : -1); });
+}
+function latestProgress(list, room) {
+  return sortProgress((list || []).filter(function (p) {
+    return canonicalRoom(p.room) === canonicalRoom(room); }))[0] || null;
+}
 function regionOfRoom(room) {
   var c = canonicalRoom(room);
   for (var i = 0; i < REGIONS.length; i++)
@@ -238,7 +251,7 @@ function seed(now) {
     sessions.push({ id: 'mk_' + i + '_' + at, room: v.room, kind: 'makeup', atMs: at, endMs: end.getTime(), leaveHrs: 24 });
   });
   return { roster: roster, accounts: {}, sessions: sessions, leaves: [], makeups: [], att: [],
-    calQueue: [], lineBindings: {}, holidays: [], seq: 100 };
+    calQueue: [], lineBindings: {}, holidays: [], progress: [], seq: 100 };
 }
 var KEY = 'ocs_demo_v2'; /* v2：換仙境分部真名單試作，舊示範資料不沿用 */
 function load() {
@@ -258,7 +271,8 @@ function studentKey(name, branch) {
 function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return 'h' + h; }
 
 var api = { BRANCHES: BRANCHES, FIXED_BRANCHES: FIXED_BRANCHES, MAKEUP_VENUES: MAKEUP_VENUES,
-  CLASSROOMS: CLASSROOMS, REGIONS: REGIONS, GANGHE_DATES: GANGHE_DATES, gangheSessions: gangheSessions,
+  CLASSROOMS: CLASSROOMS, PROGRESS_ROOMS: PROGRESS_ROOMS, roomOfBranch: roomOfBranch,
+  sortProgress: sortProgress, latestProgress: latestProgress, REGIONS: REGIONS, GANGHE_DATES: GANGHE_DATES, gangheSessions: gangheSessions,
   canonicalRoom: canonicalRoom, displayRoom: displayRoom, displayBranch: displayBranch,
   regionOfRoom: regionOfRoom, sessionKind: sessionKind, isOwnClass: isOwnClass,
   makeupByRegion: makeupByRegion,

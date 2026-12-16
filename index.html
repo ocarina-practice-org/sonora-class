@@ -1,8 +1,13 @@
 <!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>陶笛樂團｜請假與補課</title><link rel="stylesheet" href="css/style.css?v=11"></head>
+<title>陶笛樂團｜請假與補課</title><link rel="stylesheet" href="css/style.css?v=12"></head>
 <body class="student-page"><div class="wrap">
 <h1>🎵 陶笛樂團</h1><div class="small" id="modeTag"></div>
+<div id="progressCard" class="card" style="display:none">
+  <h2>📚 本週進度</h2>
+  <label class="small">教室</label><select id="progRoom"></select>
+  <div id="progView"></div><div class="msg" id="progMsg"></div>
+</div>
 <div id="loginCard" class="card">
   <h2>學員登入</h2>
   <input id="name" placeholder="姓名">
@@ -29,7 +34,7 @@
 </div>
 </div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="js/config.js?v=11"></script><script src="js/core.js?v=11"></script><script src="js/store.js?v=11"></script>
+<script src="js/config.js?v=12"></script><script src="js/core.js?v=12"></script><script src="js/store.js?v=12"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG), ME=null, lineUserId=null, liffReady=null, lineBusy=false;
 /* 預載 Firebase SDK：與 LIFF 初始化平行下載，登入時不用再等 */
@@ -42,12 +47,35 @@ function busy(btn,promise,label){
     function(e){btn.disabled=false;btn.textContent=old;throw e});
 }
 function db(){return store.db}
-function fail(id,e){msg(id,'⚠️ [v11] '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
+function fail(id,e){msg(id,'⚠️ [v12] '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,text,ok){var e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
-$('modeTag').textContent=(OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置） ':'')+'v11';
+$('modeTag').textContent=(OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置） ':'')+'v12';
 [$('branch'),$('bindBranch')].forEach(function(sel){OCS.BRANCHES.forEach(function(b){var o=document.createElement('option');o.value=b;o.textContent=OCS.displayBranch(b);sel.appendChild(o)})});
+/* 圖文選單「本週進度」以 ?tab=progress 進來：先顯示進度卡，
+   已綁定/登入學員預設自己教室；未綁定可自己選教室看（正式版讀取需登入狀態） */
+var TAB=(location.search.match(/[?&]tab=([a-z]+)/)||[])[1]||'';
+OCS.PROGRESS_ROOMS.forEach(function(r){var o=document.createElement('option');o.value=r;o.textContent=r;$('progRoom').appendChild(o)});
+function renderProgress(){
+  var room=$('progRoom').value,p=OCS.latestProgress(db().progress,room);
+  $('progView').innerHTML=p
+    ? '<p><b>'+esc(p.room)+'</b>　'+esc(p.date)+'</p>'+
+      (p.song?'<p>🎵 曲目：'+esc(p.song)+'</p>':'')+
+      (p.focus?'<p>🎯 練習重點：'+esc(p.focus)+'</p>':'')+
+      (p.homework?'<p>🏠 回家作業：'+esc(p.homework)+'</p>':'')
+    : '<p>'+esc(room)+' 還沒有進度紀錄，老師填好後會出現在這裡。</p>';
+}
+$('progRoom').onchange=renderProgress;
+function showProgressCard(){
+  $('progressCard').style.display='block';
+  if(ME)$('progRoom').value=OCS.roomOfBranch(ME.branch);
+  renderProgress();
+  if(store.loadProgress)store.loadProgress().then(renderProgress).catch(function(){
+    if(!ME)msg('progMsg','⚠️ 請先在下方登入或綁定 LINE，登入後就能看自己教室的進度');
+  });
+}
+if(TAB==='progress')showProgressCard();
 function findStudent(name,branch){return db().roster.filter(function(r){return r.name===name&&r.branch===branch&&r.active!==false})[0]}
 $('loginBtn').onclick=function(){
   var name=$('name').value.trim(),branch=$('branch').value,pw=$('pw').value;
@@ -115,6 +143,7 @@ function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});retur
 function show(){
   $('loginCard').style.display='none';$('main').style.display='block';
   $('who').textContent=ME.name+'（'+OCS.displayBranch(ME.branch)+'）';render();
+  if(TAB==='progress')showProgressCard();
 }
 function render(){
   var now=Date.now(),byId=sessById();

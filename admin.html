@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>老師後台｜點名</title><link rel="stylesheet" href="css/style.css?v=11"></head>
+<title>老師後台｜點名</title><link rel="stylesheet" href="css/style.css?v=12"></head>
 <body><div class="wrap">
 <h1>老師後台</h1><div class="small" id="modeTag"></div>
 <div id="loginCard" class="card"><h2>老師登入</h2>
@@ -18,6 +18,7 @@
     <button class="btn btn-sub" data-pane="rosterPane">名單</button>
     <button class="btn btn-sub" data-pane="sessPane">排課</button>
     <button class="btn btn-sub" data-pane="sumPane">出缺席總表</button>
+    <button class="btn btn-sub" data-pane="progPane">進度</button>
     <button class="btn btn-sub" data-pane="calPane">同步（行事曆＋試算表）</button>
   </div>
   <div id="rosterPane" class="card" style="display:none"><h2>名單</h2>
@@ -38,11 +39,20 @@
     <select id="sumBranch"></select>
     <button class="btn" id="copySum">一鍵複製（貼到 Google 試算表）</button>
     <div class="msg" id="sumMsg"></div><textarea id="sumText" readonly></textarea></div>
+  <div id="progPane" class="card" style="display:none"><h2>上課進度（分教室填）</h2>
+    <label class="small">教室</label><select id="pRoom"></select>
+    <label class="small">日期</label><input id="pDate" type="date">
+    <input id="pSong" placeholder="曲目（例：望春風）">
+    <textarea id="pFocus" placeholder="練習重點（例：高音指法、節奏穩定）"></textarea>
+    <textarea id="pHomework" placeholder="回家作業（例：每天吹 10 分鐘）"></textarea>
+    <button class="btn" id="addProgress">儲存進度</button><div class="msg" id="pMsg"></div>
+    <h3>各教室最新進度</h3><div id="progLatest"></div>
+    <h3>歷史進度</h3><div id="progList"></div></div>
   <div id="calPane" class="card" style="display:none"><h2>Google 同步（行事曆＋試算表）</h2>
     <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
     <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
-<script src="js/config.js?v=11"></script><script src="js/core.js?v=11"></script><script src="js/store.js?v=11"></script>
+<script src="js/config.js?v=12"></script><script src="js/core.js?v=12"></script><script src="js/store.js?v=12"></script>
 <script>
 var store=OCSStore.create(OCS_CONFIG),draft={};
 function db(){return store.db}
@@ -54,6 +64,8 @@ $('modeTag').textContent=OCS_CONFIG.mode==='demo'?'示範模式（資料存在�
 function fill(sel,items){items.forEach(function(b){var o=document.createElement('option');
   o.value=typeof b==='string'?b:b.value;o.textContent=typeof b==='string'?OCS.displayBranch(b):b.label;sel.appendChild(o)})}
 fill($('rBranch'),OCS.BRANCHES);fill($('sumBranch'),OCS.FIXED_BRANCHES);
+OCS.PROGRESS_ROOMS.forEach(function(r){var o=document.createElement('option');o.value=r;o.textContent=r;$('pRoom').appendChild(o)});
+$('pDate').value=OCS.dateKey(Date.now());
 fill($('sRoom'),[{value:'港和教室',label:'港和教室（正式課）'},{value:'里港教室',label:'里港教室（正式課）'},
   {value:'仙境分部（每月上課）',label:'仙境教室（每月上課）'},
   {value:'高雄常態班',label:'仙境教室（高雄常態班）'},{value:'屏東常態班',label:'屏東教室（屏東常態班）'},
@@ -70,7 +82,7 @@ $('importSeed').onclick=function(){
   }).catch(function(e){fail('seedMsg',e)});
 };
 document.querySelectorAll('[data-pane]').forEach(function(b){b.onclick=function(){
-  ['rosterPane','sessPane','sumPane','calPane'].forEach(function(p){$(p).style.display=p===b.dataset.pane?'block':'none'});
+  ['rosterPane','sessPane','sumPane','progPane','calPane'].forEach(function(p){$(p).style.display=p===b.dataset.pane?'block':'none'});
   renderAll();
 }});
 function sessById(){var m={};db().sessions.forEach(function(s){m[s.id]=s});return m}
@@ -160,8 +172,44 @@ function renderCal(){
     }).catch(function(e){fail('calMsg',e)});
   }});
 }
+function progHtml(p,del){
+  return '<div class="row"><span class="name"><b>'+esc(p.room)+'</b> '+esc(p.date)+
+    (p.song?'<br>曲目：'+esc(p.song):'')+(p.focus?'<br>練習重點：'+esc(p.focus):'')+
+    (p.homework?'<br>回家作業：'+esc(p.homework):'')+'</span>'+
+    (del?'<button data-delprog="'+p.id+'">刪除</button>':'')+'</div>';
+}
+function renderProgress(){
+  $('progLatest').innerHTML=OCS.PROGRESS_ROOMS.map(function(room){
+    var p=OCS.latestProgress(db().progress,room);
+    return p?progHtml(p,false):'<div class="row"><span class="name"><b>'+esc(room)+'</b></span><span class="tag">尚未填進度</span></div>';
+  }).join('');
+  var list=OCS.sortProgress(db().progress);
+  $('progList').innerHTML=list.length?list.map(function(p){return progHtml(p,true)}).join('')
+    :'<p>還沒有進度紀錄</p>';
+  document.querySelectorAll('[data-delprog]').forEach(function(b){b.onclick=function(){
+    if(!confirm('刪除這筆進度？'))return;
+    b.disabled=true;b.textContent='刪除中…';
+    store.deleteProgress(b.dataset.delprog).then(function(){
+      msg('pMsg','✅ 已刪除進度',true);renderProgress();
+    }).catch(function(e){b.disabled=false;b.textContent='刪除';fail('pMsg',e)});
+  }});
+}
+$('addProgress').onclick=function(){
+  var entry={room:$('pRoom').value,date:$('pDate').value,song:$('pSong').value.trim(),
+    focus:$('pFocus').value.trim(),homework:$('pHomework').value.trim()};
+  if(!entry.date)return msg('pMsg','⚠️ 請選日期');
+  if(!entry.song&&!entry.focus&&!entry.homework)
+    return msg('pMsg','⚠️ 曲目、練習重點、回家作業至少填一項');
+  var btn=$('addProgress');btn.disabled=true;btn.textContent='儲存中…';
+  store.addProgress(entry).then(function(){
+    btn.disabled=false;btn.textContent='儲存進度';
+    $('pSong').value='';$('pFocus').value='';$('pHomework').value='';
+    msg('pMsg','✅ 已儲存 '+entry.room+' '+entry.date+' 進度，學員點「本週進度」就看得到',true);
+    renderProgress();
+  }).catch(function(e){btn.disabled=false;btn.textContent='儲存進度';fail('pMsg',e)});
+};
 function renderAll(){
-  renderRoll();renderCal();
+  renderRoll();renderCal();renderProgress();
   $('rosterList').innerHTML=db().roster.map(function(r){
     return '<div class="row"><span class="name">'+esc(r.name)+'（'+esc(OCS.displayBranch(r.branch))+'）'+(r.active===false?' 已停用':'')+'</span>'+
     '<button data-reset="'+r.id+'">重設密碼</button><button data-toggle="'+r.id+'">'+(r.active===false?'啟用':'停用')+'</button></div>';
