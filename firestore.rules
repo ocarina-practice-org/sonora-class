@@ -120,6 +120,19 @@ service cloud.firestore {
         || (isStudent() && request.resource.data.sid == myKey()
             && request.resource.data.status == 'pending');
     }
+    // 上課進度 progress/{id} {room,date,song,focus,homework,createdAt}：老師分教室填，登入者讀
+    match /progress/{id} {
+      allow read: if request.auth != null;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['room', 'date', 'song', 'focus', 'homework', 'createdAt'])
+        && request.resource.data.room in ['仙境教室', '港和教室', '里港教室', '屏東教室']
+        && request.resource.data.date is string
+        && request.resource.data.song is string
+        && request.resource.data.focus is string
+        && request.resource.data.homework is string
+        && request.resource.data.createdAt is number;
+      allow delete: if isAdmin();
+    }
     match /{document=**} { allow read, write: if false; }
   }
 }
