@@ -1,6 +1,6 @@
 /* 資料層：demo（localStorage）與正式（Firebase Auth + Firestore）共用同一介面。
    畫面只呼叫 OCSStore，db 為載入後的記憶體快照，寫入同時更新快照與後端。
-   正式模式集合：roster/sessions/leaves/makeups/att/calQueue/lineBindings/gens/holidays（停課週六）
+   正式模式集合：roster/sessions/leaves/makeups/att/calQueue/lineBindings/gens/holidays（停課週六）/progress（上課進度）
    學員帳號：<studentKey>[-世代]@op-students.example.com（重設密碼=世代+1 重新認領） */
 (function (global) {
 'use strict';
@@ -25,7 +25,7 @@ function kindOfRoom(room) {
 }
 function emptyDb() {
   return { roster: [], accounts: {}, sessions: [], leaves: [], makeups: [], att: [],
-    calQueue: [], lineBindings: {}, holidays: [], seq: 100 };
+    calQueue: [], lineBindings: {}, holidays: [], progress: [], seq: 100 };
 }
 
 /* ---------- Demo ---------- */
@@ -33,6 +33,7 @@ function DemoStore(config) {
   this.mode = 'demo'; this.config = config || {};
   this.db = OCS.load();
   if (!this.db.holidays) this.db.holidays = []; // 舊 demo 資料補欄位
+  if (!this.db.progress) this.db.progress = [];
 }
 DemoStore.prototype.persist = function () { OCS.save(this.db); };
 DemoStore.prototype.studentLogin = function (name, branch, pw) {
@@ -133,6 +134,17 @@ DemoStore.prototype.setHoliday = function (date, on) {
     if (OCS.isMakeupRoom(s.room) && OCS.dateKey(s.atMs) === date) s.holiday = !!on; });
   this.persist(); return Promise.resolve({ date: date, on: !!on });
 };
+DemoStore.prototype.loadProgress = function () { return Promise.resolve(this.db.progress); };
+DemoStore.prototype.addProgress = function (entry) {
+  var p = { id: 'prog_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    room: OCS.canonicalRoom(entry.room), date: entry.date, song: entry.song || '',
+    focus: entry.focus || '', homework: entry.homework || '', createdAt: Date.now() };
+  this.db.progress.push(p); this.persist(); return Promise.resolve(p);
+};
+DemoStore.prototype.deleteProgress = function (id) {
+  this.db.progress = this.db.progress.filter(function (p) { return p.id !== id; });
+  this.persist(); return Promise.resolve();
+};
 DemoStore.prototype.flushSync = function () { return Promise.resolve(); };
 DemoStore.prototype.syncCal = function () {
   if (!this.config.bridgeUrl && this.mode !== 'demo')
@@ -190,17 +202,24 @@ FirebaseStore.prototype._loadStudentData = function (st) {
     this._getAll('sessions'),
     this._getAll('holidays'),
     this._col('leaves').where('sid', '==', st.id).get(),
-    this._col('makeups').where('sid', '==', st.id).get()
+    this._col('makeups').where('sid', '==', st.id).get(),
+    /* 進度讀取失敗（規則未發佈等）不擋登入，顯示時再提示 */
+    this._getAll('progress').catch(function () { return []; })
   ]).then(function (r) {
     self.db.sessions = r[0]; self.db.holidays = r[1];
     self.db.leaves = []; r[2].forEach(function (d) { self.db.leaves.push(d.data()); });
     self.db.makeups = []; r[3].forEach(function (d) { self.db.makeups.push(d.data()); });
+    self.db.progress = r[4];
     self.db.roster = [st];
   });
 };
 FirebaseStore.prototype._loadAdminData = function () {
-  var self = this, names = ['roster', 'sessions', 'leaves', 'makeups', 'att', 'calQueue', 'holidays'];
-  return Promise.all(names.map(function (n) { return self._getAll(n); })).then(function (r) {
+  var self = this, names = ['roster', 'sessions', 'leaves', 'makeups', 'att', 'calQueue', 'holidays', 'progress'];
+  /* progress 規則未發佈前讀不到不擋後台登入 */
+  return Promise.all(names.map(function (n) {
+    var p = self._getAll(n);
+    return n === 'progress' ? p.catch(function () { return []; }) : p;
+  })).then(function (r) {
     names.forEach(function (n, i) { self.db[n] = r[i]; });
     return self._getAll('lineBindings').then(function (lb) {
       self.db.lineBindings = {};
@@ -470,6 +489,27 @@ FirebaseStore.prototype.setHoliday = function (date, on) {
       if (OCS.isMakeupRoom(s.room) && OCS.dateKey(s.atMs) === date) s.holiday = !!on; });
     return { date: date, on: !!on };
   });
+};
+FirebaseStore.prototype.loadProgress = function () {
+  var self = this;
+  return this.init().then(function () { return self._getAll('progress'); })
+    .then(function (list) { self.db.progress = list; return list; });
+};
+FirebaseStore.prototype.addProgress = function (entry) {
+  var self = this;
+  var p = { room: OCS.canonicalRoom(entry.room), date: entry.date, song: entry.song || '',
+    focus: entry.focus || '', homework: entry.homework || '', createdAt: Date.now() };
+  var id = 'prog_' + p.createdAt.toString(36) + Math.random().toString(36).slice(2, 8);
+  return this._col('progress').doc(id).set({ room: p.room, date: p.date, song: p.song,
+    focus: p.focus, homework: p.homework, createdAt: p.createdAt }).then(function () {
+    p.id = id; self.db.progress.push(p); return p;
+  }).catch(function (e) { throw wrapErr(e, '進度儲存'); });
+};
+FirebaseStore.prototype.deleteProgress = function (id) {
+  var self = this;
+  return this._col('progress').doc(id).delete().then(function () {
+    self.db.progress = self.db.progress.filter(function (p) { return p.id !== id; });
+  }).catch(function (e) { throw wrapErr(e, '進度刪除'); });
 };
 FirebaseStore.prototype._postBridge = function (job) {
   return fetch(this.config.bridgeUrl, {
