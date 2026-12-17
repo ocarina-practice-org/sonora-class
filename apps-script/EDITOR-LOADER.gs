@@ -16,3 +16,13 @@ function loadImpl_() {
 function doPost(e) { loadImpl_(); return doPostImpl(e); }
 function setupNewSheet() { loadImpl_(); return setupNewSheetImpl(); }
 function refillAll() { loadImpl_(); return refillAllImpl(); }
+/* 權限範圍宣告：讓 Apps Script 偵測到 eval 程式用到的服務（不會真的執行） */
+function scopes_() {
+  if (false) {
+    DriveApp.getFilesByName('');
+    SpreadsheetApp.create('');
+    CalendarApp.getCalendarsByName('');
+    LockService.getScriptLock();
+    PropertiesService.getScriptProperties();
+  }
+}
