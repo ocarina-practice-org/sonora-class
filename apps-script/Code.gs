@@ -193,11 +193,13 @@ function rebuild(ss) {
   mkSh.setFrozenRows(1);
   [110, 110, 110, 110, 110, 110, 130].forEach(function (w, i) { mkSh.setColumnWidth(i + 1, w); });
 
-  // 刪掉空白預設分頁，補課清單排第一、明細排最後
+  // 刪掉空白預設分頁與舊版程式留下的錯誤分頁，補課清單排第一、明細排最後
+  var legacyTabs = ['仙境教室（每月上課）', '港和教室', '里港教室',
+    '仙境教室（高雄常態班）', '屏東教室（屏東常態班）'];
   ss.getSheets().forEach(function (sh) {
-    if (sh.getLastRow() === 0 && ss.getSheets().length > 1 &&
-        BRANCH_TABS.indexOf(sh.getName()) < 0 &&
-        sh.getName() !== DETAIL_TAB && sh.getName() !== MAKEUP_TAB) ss.deleteSheet(sh);
+    if (ss.getSheets().length > 1 && BRANCH_TABS.indexOf(sh.getName()) < 0 &&
+        sh.getName() !== DETAIL_TAB && sh.getName() !== MAKEUP_TAB &&
+        (sh.getLastRow() === 0 || legacyTabs.indexOf(sh.getName()) >= 0)) ss.deleteSheet(sh);
   });
   ss.setActiveSheet(mkSh); ss.moveActiveSheet(1);
   ss.setActiveSheet(detail); ss.moveActiveSheet(ss.getSheets().length);
