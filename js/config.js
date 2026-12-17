@@ -13,6 +13,7 @@ window.OCS_CONFIG = {
   adminEmails: ['elfland95@gmail.com'],
   liffId: '2013195758-uU2KHKjz', // 正式：LINE LIFF ID（公開），未填時 LINE 按鈕顯示待設定
   bridgeUrl: 'https://script.google.com/macros/s/AKfycbx79v5Ux3VCKl7nD-HAIj_fhh1-w7kD4ZfZBL0A_ZKCKk-orTsXpMV4xcW3ZYRgX3OU/exec',              // 正式：Apps Script Web App URL（行事曆/LINE 橋接），未填時同步顯示待設定
+  sheetUrl: '', // 上課總表網址（重建後自動記住，也可填死在這裡）
   bridgeSecret: 'kn0oGDoQOuC2KosQvGogdogFdzHRpOze'            // 選填：與 Apps Script BRIDGE_SECRET 相同字串（僅防隨意呼叫，非真正金鑰）
 };
 window.OCS_CONFIG.mode =
