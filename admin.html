@@ -49,8 +49,11 @@
     <h3>各教室最新進度</h3><div id="progLatest"></div>
     <h3>歷史進度</h3><div id="progList"></div></div>
   <div id="calPane" class="card" style="display:none"><h2>Google 同步（行事曆＋試算表）</h2>
-    <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入試算表「陶笛樂團上課紀錄」（日期、學員、分部、類型、場地、時間、備註）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
-    <button class="btn" id="syncCal">立即同步</button><div class="msg" id="calMsg"></div><div id="calList"></div></div>
+    <div class="small">請假／補課／取消／點名會自動送橋接：行事曆寫入專用行事曆「陶笛樂團請假補課」，紀錄寫入新總表「陶笛樂團上課總表」（你的 Google 雲端硬碟，含補課清單、各分部人名×日期、明細；舊「出缺席總表」不再寫入）。失敗排入佇列，在這裡按立即同步或重送，不會遺失、也不會重複寫入。</div>
+    <button class="btn" id="syncCal">立即同步</button>
+    <button class="btn btn-sub" id="rebuildSheet">重建上課總表（全部紀錄＋名單）</button>
+    <button class="btn btn-sub" id="openSheet">開啟上課總表</button>
+    <div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
 <script src="js/config.js?v=12"></script><script src="js/core.js?v=12"></script><script src="js/store.js?v=12"></script>
 <script>
@@ -150,6 +153,27 @@ $('copySum').onclick=function(){
   if(navigator.clipboard)navigator.clipboard.writeText(tsv).then(function(){msg('sumMsg','✅ 已複製，貼到 Google 試算表即可',true)},
     function(){msg('sumMsg','⚠️ 複製失敗，請手動複製下方文字')});
   else{$('sumText').select();msg('sumMsg','請手動複製下方文字')}
+};
+$('openSheet').onclick=function(){
+  var url=OCS_CONFIG.sheetUrl||localStorage.getItem('ocs_sheet_url')||
+    'https://drive.google.com/drive/search?q='+encodeURIComponent('陶笛樂團上課總表');
+  window.open(url,'_blank');
+};
+$('rebuildSheet').onclick=function(){
+  if(!OCS_CONFIG.bridgeUrl)return msg('calMsg','⚠️ 尚未填橋接網址');
+  msg('calMsg','重建中…',true);
+  var payload={secret:OCS_CONFIG.bridgeSecret||'',action:'sheetRebuild',
+    jobs:db().calQueue.filter(function(j){return j.kind==='sheet'}),
+    roster:db().roster.filter(function(r){return r.active!==false})
+      .map(function(r){return{name:r.name,branch:OCS.displayBranch(r.branch)}}),
+    sessions:db().sessions.filter(function(x){return OCS.sessionKind(x)!=='makeup'})
+      .map(function(x){return{date:OCS.dateKey(x.atMs),room:OCS.displayRoom(x.room)}})};
+  fetch(OCS_CONFIG.bridgeUrl,{method:'POST',body:JSON.stringify(payload)})
+    .then(function(r){return r.json()}).then(function(r){
+      if(!r.ok)throw new Error(r.error||'重建失敗');
+      if(r.sheetUrl)localStorage.setItem('ocs_sheet_url',r.sheetUrl);
+      msg('calMsg','✅ 上課總表重建完成：'+r.count+' 筆紀錄。點「開啟上課總表」查看',true);
+    }).catch(function(e){fail('calMsg',e)});
 };
 $('syncCal').onclick=function(){
   store.syncCal().then(function(r){
