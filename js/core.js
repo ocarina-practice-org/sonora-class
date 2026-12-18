@@ -233,17 +233,31 @@ function gangheSessions() {
       atMs: at, endMs: at + 2 * HOUR, leaveHrs: 24 };
   });
 }
+
+/* 仙境分部上課日期（老師 2026-12-18 提供，週六 09:00–11:00） */
+var XIANJING_DATES = ['2027-01-30', '2027-03-06', '2027-04-03', '2027-05-29', '2027-06-05',
+  '2027-07-03', '2027-08-07', '2027-09-04', '2027-10-02', '2027-11-06'];
+/* 里港分部上課日期（老師 2026-12-18 提供，週六 09:30–11:30；2026/12/12 已過不匯入） */
+var LIGANG_DATES = ['2027-01-09', '2027-02-13', '2027-03-13', '2027-04-10', '2027-05-08',
+  '2027-06-12', '2027-07-10', '2027-08-14', '2027-09-11'];
+function classSessions(dates, room, prefix, h, m) {
+  return dates.map(function (d) {
+    var p = d.split('-');
+    var at = new Date(+p[0], +p[1] - 1, +p[2], h, m, 0, 0).getTime();
+    return { id: prefix + d.replace(/-/g, ''), room: room, kind: 'class',
+      atMs: at, endMs: at + 2 * HOUR, leaveHrs: 24 };
+  });
+}
+function xianjingSessions() { return classSessions(XIANJING_DATES, '仙境分部（每月上課）', 'sess_xj_', 9, 0); }
+function ligangSessions() { return classSessions(LIGANG_DATES, '里港教室', 'sess_lg_', 9, 30); }
 function seed(now) {
   /* 試作名單：仙境分部真名單（老師 2026-12-15 提供，見 ../學員名單.md） */
   var roster = ['顏慧貞', '林香姣', '王素玲', '林美玲', '魏美珠', '尤慧英'].map(function (name) {
     return { id: studentKey(name, '仙境分部（每月上課）'), name: name, branch: '仙境分部（每月上課）', active: true, uid: '' };
   });
   var sessions = [];
-  /* 試作課程：下一週六 09:00 仙境分部一堂（正式排課待老師提供） */
-  var classAt = nextSaturday(now, 1, 9, 0);
-  sessions.push({ id: 'sess_xj_' + classAt, room: '仙境分部（每月上課）', kind: 'class', atMs: classAt, endMs: classAt + 2 * HOUR, leaveHrs: 24 });
-  /* 港和教室正式課程（固定 id，匯入防重複；同時開放其他分部補課加入） */
-  sessions = sessions.concat(gangheSessions());
+  /* 三分部正式課程（固定 id，匯入防重複；同時開放其他分部補課加入） */
+  sessions = sessions.concat(gangheSessions(), xianjingSessions(), ligangSessions());
   for (var w = 0; w < 6; w++) MAKEUP_VENUES.forEach(function (v, i) {
     var p = v.start.split(':'), e = v.end.split(':');
     var at = nextSaturday(now, w, +p[0], +p[1]);
@@ -272,7 +286,7 @@ function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s
 
 var api = { BRANCHES: BRANCHES, FIXED_BRANCHES: FIXED_BRANCHES, MAKEUP_VENUES: MAKEUP_VENUES,
   CLASSROOMS: CLASSROOMS, PROGRESS_ROOMS: PROGRESS_ROOMS, roomOfBranch: roomOfBranch,
-  sortProgress: sortProgress, latestProgress: latestProgress, REGIONS: REGIONS, GANGHE_DATES: GANGHE_DATES, gangheSessions: gangheSessions,
+  sortProgress: sortProgress, latestProgress: latestProgress, REGIONS: REGIONS, GANGHE_DATES: GANGHE_DATES, gangheSessions: gangheSessions, XIANJING_DATES: XIANJING_DATES, LIGANG_DATES: LIGANG_DATES, xianjingSessions: xianjingSessions, ligangSessions: ligangSessions,
   canonicalRoom: canonicalRoom, displayRoom: displayRoom, displayBranch: displayBranch,
   regionOfRoom: regionOfRoom, sessionKind: sessionKind, isOwnClass: isOwnClass,
   makeupByRegion: makeupByRegion,
