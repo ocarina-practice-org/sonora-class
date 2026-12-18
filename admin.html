@@ -53,6 +53,7 @@
     <button class="btn" id="syncCal">立即同步</button>
     <button class="btn btn-sub" id="rebuildSheet">重建上課總表（全部紀錄＋名單）</button>
     <button class="btn btn-sub" id="openSheet">開啟上課總表</button>
+    <button class="btn btn-sub" id="clearRecords">清空全部紀錄（重新測試用）</button>
     <div class="msg" id="calMsg"></div><div id="calList"></div></div>
 </div></div>
 <script src="js/config.js?v=12"></script><script src="js/core.js?v=12"></script><script src="js/store.js?v=12"></script>
@@ -174,6 +175,15 @@ $('rebuildSheet').onclick=function(){
       if(r.sheetUrl)localStorage.setItem('ocs_sheet_url',r.sheetUrl);
       msg('calMsg','✅ 上課總表重建完成：'+r.count+' 筆紀錄。點「開啟上課總表」查看',true);
     }).catch(function(e){fail('calMsg',e)});
+};
+$('clearRecords').onclick=function(){
+  if(!confirm('確定清空全部請假／補課／點名／同步紀錄？名單、排課、進度保留。刪了不能回復。'))return;
+  if(!confirm('再確認一次：真的全部清空？'))return;
+  msg('calMsg','清空中…',true);
+  store.clearRecords().then(function(n){
+    msg('calMsg','✅ 已清空 '+n+' 筆紀錄。接著按「重建上課總表」把總表也清空',true);
+    renderCal();renderAll();
+  }).catch(function(e){fail('calMsg',e)});
 };
 $('syncCal').onclick=function(){
   store.syncCal().then(function(r){
