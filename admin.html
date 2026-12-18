@@ -25,7 +25,9 @@
     <button class="btn btn-sub" id="importSeed">一鍵匯入仙境教室 6 人名單＋試作課程＋港和教室課程日期</button>
     <div class="msg" id="seedMsg"></div>
     <input id="rName" placeholder="姓名"><select id="rBranch"></select>
-    <button class="btn" id="addStudent">加入名單</button><div class="msg" id="rMsg"></div><div id="rosterList"></div></div>
+    <button class="btn" id="addStudent">加入名單</button>
+    <textarea id="rBulk" rows="4" placeholder="整批匯入：一行一個姓名，貼上後選上方分部再按匯入"></textarea>
+    <button class="btn btn-sub" id="bulkAdd">整批匯入到上方選的分部</button><div class="msg" id="rMsg"></div><div id="rosterList"></div></div>
   <div id="sessPane" class="card" style="display:none"><h2>排課</h2>
     <select id="sRoom"></select>
     <input id="sDate" type="datetime-local">
@@ -140,6 +142,21 @@ $('addStudent').onclick=function(){
   store.addStudent(name,branch).then(function(){
     $('rName').value='';msg('rMsg','✅ 已加入名單：'+name+'（'+OCS.displayBranch(branch)+'）',true);renderAll();
   }).catch(function(e){fail('rMsg',e)});
+};
+$('bulkAdd').onclick=function(){
+  var names=$('rBulk').value.split(/\n/).map(function(x){return x.trim()}).filter(Boolean);
+  if(!names.length)return msg('rMsg','⚠️ 請先貼上名單，一行一個姓名');
+  var branch=$('rBranch').value,added=0,skipped=[];
+  msg('rMsg','匯入中…',true);
+  names.reduce(function(p,name){
+    return p.then(function(){return store.addStudent(name,branch)})
+      .then(function(){added++})
+      .catch(function(){skipped.push(name)});
+  },Promise.resolve()).then(function(){
+    $('rBulk').value='';
+    msg('rMsg','✅ 已匯入 '+added+' 人到'+OCS.displayBranch(branch)+(skipped.length?'；跳過已存在：'+skipped.join('、'):''),true);
+    renderAll();
+  });
 };
 $('addSession').onclick=function(){
   if(!$('sDate').value)return msg('sMsg','⚠️ 請選日期時間');
