@@ -91,6 +91,11 @@ DemoStore.prototype.saveAtt = function (sessionId, draft, jobs) {
   this._queue(jobs);
   this.persist(); return Promise.resolve();
 };
+DemoStore.prototype.clearRecords = function () {
+  var n = this.db.leaves.length + this.db.makeups.length + this.db.att.length + this.db.calQueue.length;
+  this.db.leaves = []; this.db.makeups = []; this.db.att = []; this.db.calQueue = [];
+  this.persist(); return Promise.resolve(n);
+};
 DemoStore.prototype.addStudent = function (name, branch) {
   var id = OCS.studentKey(name, branch);
   if (this.db.roster.some(function (r) { return r.id === id; }))
@@ -412,6 +417,20 @@ FirebaseStore.prototype.saveAtt = function (sessionId, draft, jobs) {
       self.db.att.push({ sid: sid, session: sessionId, status: draft[sid] }); });
     return self._queueJob(jobs);
   }).catch(function (e) { throw wrapErr(e, '點名儲存'); });
+};
+FirebaseStore.prototype.clearRecords = function () {
+  var self = this, cols = ['leaves', 'makeups', 'att', 'calQueue'], total = 0;
+  return Promise.all(cols.map(function (c) { return self._col(c).get(); }))
+    .then(function (snaps) {
+      var batch = self.fs.batch();
+      snaps.forEach(function (snap) {
+        snap.forEach(function (doc) { batch.delete(doc.ref); total++; });
+      });
+      return batch.commit();
+    }).then(function () {
+      self.db.leaves = []; self.db.makeups = []; self.db.att = []; self.db.calQueue = [];
+      return total;
+    }).catch(function (e) { throw wrapErr(e, '清空紀錄'); });
 };
 FirebaseStore.prototype.addStudent = function (name, branch) {
   var self = this, id = OCS.studentKey(name, branch);
