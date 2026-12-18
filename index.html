@@ -47,11 +47,11 @@ function busy(btn,promise,label){
     function(e){btn.disabled=false;btn.textContent=old;throw e});
 }
 function db(){return store.db}
-function fail(id,e){msg(id,'⚠️ [v15] '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
+function fail(id,e){msg(id,'⚠️ [v16] '+((e&&e.userMsg)||('操作失敗'+(e&&e.code?'（'+e.code+'）':'')+'，請再試一次；持續失敗請截圖給老師')))}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function msg(id,text,ok){var e=$(id);e.textContent=text;e.className='msg '+(ok?'ok':'err');e.scrollIntoView({block:'center'})}
-$('modeTag').textContent=(OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置） ':'')+'v15';
+$('modeTag').textContent=(OCS_CONFIG.mode==='demo'?'示範模式（資料存在這台裝置） ':'')+'v16';
 [$('branch'),$('bindBranch')].forEach(function(sel){OCS.BRANCHES.forEach(function(b){var o=document.createElement('option');o.value=b;o.textContent=OCS.displayBranch(b);sel.appendChild(o)})});
 /* 圖文選單「本週進度」以 ?tab=progress 進來：先顯示進度卡，
    已綁定/登入學員預設自己教室；未綁定可自己選教室看（正式版讀取需登入狀態） */
