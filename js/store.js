@@ -420,17 +420,21 @@ FirebaseStore.prototype.saveAtt = function (sessionId, draft, jobs) {
 };
 FirebaseStore.prototype.clearRecords = function () {
   var self = this, cols = ['leaves', 'makeups', 'att', 'calQueue'], total = 0;
-  return Promise.all(cols.map(function (c) { return self._col(c).get(); }))
-    .then(function (snaps) {
-      var batch = self.fs.batch();
-      snaps.forEach(function (snap) {
-        snap.forEach(function (doc) { batch.delete(doc.ref); total++; });
-      });
-      return batch.commit();
-    }).then(function () {
-      self.db.leaves = []; self.db.makeups = []; self.db.att = []; self.db.calQueue = [];
-      return total;
-    }).catch(function (e) { throw wrapErr(e, '清空紀錄'); });
+  function clearCol(i) {
+    if (i >= cols.length) return Promise.resolve(total);
+    return self._col(cols[i]).get().then(function (snap) {
+      var docs = [];
+      snap.forEach(function (doc) { docs.push(doc); });
+      return docs.reduce(function (p, doc) {
+        return p.then(function () { return doc.ref.delete(); })
+          .then(function () { total++; });
+      }, Promise.resolve());
+    }).then(function () { return clearCol(i + 1); });
+  }
+  return clearCol(0).then(function () {
+    self.db.leaves = []; self.db.makeups = []; self.db.att = []; self.db.calQueue = [];
+    return total;
+  }).catch(function (e) { throw wrapErr(e, '清空紀錄'); });
 };
 FirebaseStore.prototype.addStudent = function (name, branch) {
   var self = this, id = OCS.studentKey(name, branch);
